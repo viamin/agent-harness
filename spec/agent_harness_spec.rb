@@ -297,15 +297,15 @@ RSpec.describe AgentHarness do
     end
 
     it "returns versioned install metadata for providers with generic contracts" do
-      contract = AgentHarness.installation_contract(:opencode, version: "1.19.5")
+      contract = AgentHarness.installation_contract(:opencode, version: "1.19.6")
 
       expect(contract).to include(
         package_name: "opencode-ai",
-        version: "1.19.5",
+        version: "1.19.6",
         binary_name: "opencode"
       )
       expect(contract[:install_command]).to eq(
-        ["npm", "install", "-g", "--ignore-scripts", "opencode-ai@1.19.5"]
+        ["npm", "install", "-g", "--ignore-scripts", "opencode-ai@1.19.6"]
       )
     end
 
@@ -325,29 +325,29 @@ RSpec.describe AgentHarness do
       expect(contract).to include(
         source: :npm,
         package_name: "@oh-my-pi/pi-coding-agent",
-        version: "18.19.0",
+        version: "19.0.1",
         binary_name: "omp"
       )
 
       bun = contract.fetch(:runtime_requirements).find { |req| req[:name] == :bun }
       expect(bun).to include(
         binary_name: "bun",
-        pinned_version: "1.4.4",
-        version_requirement: ">= 1.4.4",
+        pinned_version: "1.4.5",
+        version_requirement: ">= 1.4.5",
         install_script_url: "https://bun.sh/install"
       )
     end
 
     it "preserves provider normalization for generic-contract version lookups" do
-      contract = AgentHarness.installation_contract(:opencode, version: " 1.19.5 ")
+      contract = AgentHarness.installation_contract(:opencode, version: " 1.19.6 ")
 
       expect(contract).to include(
         package_name: "opencode-ai",
-        version: "1.19.5",
+        version: "1.19.6",
         binary_name: "opencode"
       )
       expect(contract[:install_command]).to eq(
-        ["npm", "install", "-g", "--ignore-scripts", "opencode-ai@1.19.5"]
+        ["npm", "install", "-g", "--ignore-scripts", "opencode-ai@1.19.6"]
       )
     end
   end
@@ -388,15 +388,15 @@ RSpec.describe AgentHarness do
       installation = metadata.dig(:runtime, :installation)
       expect(installation).to include(
         package_name: "@oh-my-pi/pi-coding-agent",
-        default_version: "18.19.0",
-        resolved_version: "18.19.0",
+        default_version: "19.0.1",
+        resolved_version: "19.0.1",
         binary_name: "omp"
       )
 
       bun = installation.fetch(:runtime_requirements).find { |req| req[:name] == :bun }
       expect(bun).to include(
-        pinned_version: "1.4.4",
-        version_requirement: ">= 1.4.4"
+        pinned_version: "1.4.5",
+        version_requirement: ">= 1.4.5"
       )
     end
   end

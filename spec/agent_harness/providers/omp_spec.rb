@@ -21,20 +21,20 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
   end
 
   describe ".installation_contract" do
-    it "exposes Oh My Pi CLI install metadata pinned to 18.19.0" do
+    it "exposes Oh My Pi CLI install metadata pinned to 19.0.1" do
       contract = described_class.installation_contract
 
       expect(contract).to include(
         source: :npm,
         package_name: "@oh-my-pi/pi-coding-agent",
-        version: "18.19.0",
+        version: "19.0.1",
         binary_name: "omp"
       )
-      expect(contract[:package]).to eq("@oh-my-pi/pi-coding-agent@18.19.0")
-      expect(contract[:supported_versions]).to eq(["18.19.0"])
-      expect(contract[:version_requirement]).to eq(["= 18.19.0"])
+      expect(contract[:package]).to eq("@oh-my-pi/pi-coding-agent@19.0.1")
+      expect(contract[:supported_versions]).to eq(["19.0.1"])
+      expect(contract[:version_requirement]).to eq(["= 19.0.1"])
       expect(contract[:install_command]).to eq(
-        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@18.19.0"]
+        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@19.0.1"]
       )
     end
 
@@ -44,16 +44,16 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
       bun = contract[:runtime_requirements].find { |req| req[:name] == :bun }
       expect(bun).to include(
         binary_name: "bun",
-        pinned_version: "1.4.4",
-        version_requirement: ">= 1.4.4",
+        pinned_version: "1.4.5",
+        version_requirement: ">= 1.4.5",
         source: :script,
         install_script_url: "https://bun.sh/install"
       )
       expect(bun[:install_command]).to eq(
-        ["sh", "-c", "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.4 bash"]
+        ["sh", "-c", "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.5 bash"]
       )
       expect(bun[:install_command_string]).to eq(
-        "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.4 bash"
+        "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.5 bash"
       )
     end
 
@@ -64,11 +64,11 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
     end
 
     it "normalizes surrounding whitespace in supported versions" do
-      contract = described_class.installation_contract(version: " 18.19.0 ")
+      contract = described_class.installation_contract(version: " 19.0.1 ")
 
-      expect(contract[:version]).to eq("18.19.0")
+      expect(contract[:version]).to eq("19.0.1")
       expect(contract[:install_command]).to eq(
-        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@18.19.0"]
+        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@19.0.1"]
       )
     end
   end
@@ -80,12 +80,12 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
       expect(bun).to include(
         name: :bun,
         binary_name: "bun",
-        pinned_version: "1.4.4",
-        version_requirement: ">= 1.4.4",
+        pinned_version: "1.4.5",
+        version_requirement: ">= 1.4.5",
         source: :script,
         install_script_url: "https://bun.sh/install",
-        install_command: ["sh", "-c", "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.4 bash"],
-        install_command_string: "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.4 bash"
+        install_command: ["sh", "-c", "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.5 bash"],
+        install_command_string: "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.5 bash"
       )
     end
 
@@ -534,7 +534,7 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
       expect(contract).to include(
         source: :npm,
         package_name: "@oh-my-pi/pi-coding-agent",
-        version: "18.19.0",
+        version: "19.0.1",
         binary_name: "omp"
       )
     end
@@ -608,13 +608,13 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
       bun = runtime_requirements.find { |req| req[:name] == :bun }
       expect(bun).to include(
         binary_name: "bun",
-        pinned_version: "1.4.4",
-        version_requirement: ">= 1.4.4",
+        pinned_version: "1.4.5",
+        version_requirement: ">= 1.4.5",
         source: :script,
         install_script_url: "https://bun.sh/install"
       )
       expect(bun[:install_command]).to eq(
-        ["sh", "-c", "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.4 bash"]
+        ["sh", "-c", "curl -fsSL https://bun.sh/install | BUN_VERSION=1.4.5 bash"]
       )
     end
 
@@ -625,8 +625,8 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
       bun = installation[:runtime_requirements].find { |req| req[:name] == :bun }
       expect(bun).to include(
         binary_name: "bun",
-        pinned_version: "1.4.4",
-        version_requirement: ">= 1.4.4",
+        pinned_version: "1.4.5",
+        version_requirement: ">= 1.4.5",
         install_script_url: "https://bun.sh/install"
       )
     end

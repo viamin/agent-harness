@@ -12,7 +12,7 @@ module AgentHarness
     # CLI.
     class OhMyPi < Base
       CLI_PACKAGE = "@oh-my-pi/pi-coding-agent"
-      SUPPORTED_CLI_VERSION = "18.19.0"
+      SUPPORTED_CLI_VERSION = "19.0.1"
       SUPPORTED_CLI_REQUIREMENT = Gem::Requirement.new("= #{SUPPORTED_CLI_VERSION}").freeze
 
       # Bun runtime requirements. The omp entrypoint is
@@ -28,7 +28,7 @@ module AgentHarness
       # platform binary directly.
       BUN_BINARY = "bun"
       BUN_INSTALL_SCRIPT_URL = "https://bun.sh/install"
-      SUPPORTED_BUN_VERSION = "1.4.4"
+      SUPPORTED_BUN_VERSION = "1.4.5"
       BUN_REQUIREMENT_STRING = ">= #{SUPPORTED_BUN_VERSION}".freeze
 
       # Smoke-test contract suitable for container health probes.
