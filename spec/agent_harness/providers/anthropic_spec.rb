@@ -1835,7 +1835,9 @@ RSpec.describe AgentHarness::Providers::Anthropic do
         runtime = AgentHarness::ProviderRuntime.new(model: "claude-sonnet-5")
         plan = provider.plan_execution(prompt: "--resume this is text", mode: :text,
           text_transport: :cli, provider_runtime: runtime)
-        expect(plan[:command].last(2)).to eq(["--", "--resume this is text"])
+        expect(plan[:command]).not_to include("--")
+        expect(plan[:command].last).not_to start_with("-")
+        expect(plan[:command].last.lstrip).to eq("--resume this is text")
         expect(plan[:command].each_cons(2).to_a).to include(["--model", "claude-sonnet-5"])
         expect(plan[:command].each_cons(2).to_a).to include(["--mcp-config", '{"mcpServers":{}}'])
       end

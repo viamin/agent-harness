@@ -721,7 +721,8 @@ module AgentHarness
           "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands"]
         model = runtime&.model || @config.model
         command += ["--model", model] if model && !model.empty?
-        command + flags + ["--", prompt]
+        # Keep flag-like prompts positional without relying on CLI `--` handling.
+        command + flags + ["\n#{prompt}"]
       end
 
       def parse_response(result, duration:)
