@@ -316,7 +316,7 @@ RSpec.describe "ProviderRuntime integration" do
       )
 
       expect(mock_executor).to receive(:execute).with(
-        ["opencode", "run", "--verbose", "Hello"],
+        ["opencode", "run", "--verbose", "--", "Hello"],
         anything
       ).and_return(success_result)
 
@@ -332,7 +332,7 @@ RSpec.describe "ProviderRuntime integration" do
       )
 
       expect(mock_executor).to receive(:execute).with(
-        ["opencode", "run", "Write tests"],
+        ["opencode", "run", "--", "Write tests"],
         hash_including(env: hash_including(
           "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1",
           "OPENROUTER_API_KEY" => "sk-or-123"
@@ -356,7 +356,7 @@ RSpec.describe "ProviderRuntime integration" do
       )
 
       expect(mock_executor).to receive(:execute).with(
-        ["opencode", "run", "Write tests"],
+        ["opencode", "run", "--", "Write tests"],
         hash_including(
           preparation: have_attributes(
             file_writes: [
