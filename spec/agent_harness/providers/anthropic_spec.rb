@@ -1840,6 +1840,12 @@ RSpec.describe AgentHarness::Providers::Anthropic do
         expect(plan[:command].each_cons(2).to_a).to include(["--mcp-config", '{"mcpServers":{}}'])
       end
 
+      it "does not inherit ambient MCP configuration" do
+        expect(AgentHarness.configuration).not_to receive(:mcp_servers)
+        plan = provider.plan_execution(prompt: "question", mode: :text, text_transport: :cli)
+        expect(plan[:command].each_cons(2).to_a).to include(["--mcp-config", '{"mcpServers":{}}'])
+      end
+
       it "rejects flags that can override request isolation" do
         config.default_flags = ["--resume", "previous-session"]
         expect {

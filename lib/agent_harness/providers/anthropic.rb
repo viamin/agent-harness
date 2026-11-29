@@ -417,7 +417,7 @@ module AgentHarness
 
       def send_message(prompt:, **options)
         if cli_text_request?(options)
-          return super(prompt: prompt, **options.merge(mode: :cli_text, tools: options.fetch(:tools, :none)))
+          return super(prompt: prompt, **options.merge(mode: :cli_text, tools: options.fetch(:tools, :none), mcp_servers: options.fetch(:mcp_servers, [])))
         end
 
         if options[:mode] == :text
@@ -434,7 +434,7 @@ module AgentHarness
 
       def plan_execution(prompt:, **options)
         if cli_text_request?(options)
-          return super(prompt: prompt, **options.merge(mode: :cli_text, tools: options.fetch(:tools, :none)))
+          return super(prompt: prompt, **options.merge(mode: :cli_text, tools: options.fetch(:tools, :none), mcp_servers: options.fetch(:mcp_servers, [])))
         end
 
         if options[:mode] == :text
