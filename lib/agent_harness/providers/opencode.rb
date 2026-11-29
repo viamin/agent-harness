@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "securerandom"
 require "shellwords"
 
 module AgentHarness
@@ -284,19 +285,24 @@ module AgentHarness
 
         if options[:tools] == :none
           validate_text_runtime_flags!(runtime)
-          cmd += ["--agent", TEXT_AGENT, "--title", "Agent Harness text request"]
+          # Avoid merging permissions from an ambient agent or legacy mode with this name.
+          options[:opencode_text_agent] = "#{TEXT_AGENT}-#{SecureRandom.hex(16)}"
+          cmd += ["--agent", options.fetch(:opencode_text_agent), "--title", "Agent Harness text request"]
         end
 
-        cmd << prompt
+        cmd += ["--", prompt]
         cmd
       end
 
       def build_env(options)
         env = super
         runtime = options[:provider_runtime]
-        return env unless runtime
-
-        env["OPENAI_BASE_URL"] = runtime.base_url if runtime.base_url
+        env["OPENAI_BASE_URL"] = runtime.base_url if runtime&.base_url
+        if options[:tools] == :none
+          env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
+          env["OPENCODE_CONFIG_CONTENT"] = serialize_opencode_config(execution_config(options))
+          env["OPENCODE_PERMISSION"] = nil
+        end
         env
       end
 
@@ -305,8 +311,7 @@ module AgentHarness
         text_only = options[:tools] == :none
         return nil unless runtime || text_only
 
-        config_payload = runtime ? opencode_config_payload(runtime) : {}
-        apply_text_request_config!(config_payload) if text_only
+        config_payload = execution_config(options)
         return nil unless config_payload
 
         ExecutionPreparation.new(
@@ -321,17 +326,28 @@ module AgentHarness
       end
 
       def validate_text_runtime_flags!(runtime)
-        return unless runtime&.flags&.any? { |flag| %w[--agent --title].include?(flag.split("=", 2).first) }
+        forbidden = %w[--agent --title --attach --command --continue --session --fork --mini --]
+        return unless runtime&.flags&.any? do |flag|
+          forbidden.include?(flag.split("=", 2).first) ||
+            (flag.match?(/\A-[^-]/) && !flag.start_with?("-m"))
+        end
 
-        raise ConfigurationError, "OpenCode tools: :none cannot select a custom CLI agent or title"
+        raise ConfigurationError, "OpenCode tools: :none requires a fresh local text session without command or session overrides"
       end
 
-      def apply_text_request_config!(payload)
+      def execution_config(options)
+        runtime = options[:provider_runtime]
+        payload = runtime ? opencode_config_payload(runtime) : {}
+        apply_text_request_config!(payload, options.fetch(:opencode_text_agent)) if options[:tools] == :none
+        payload
+      end
+
+      def apply_text_request_config!(payload, agent_name)
         payload["permission"] = {"*" => "deny"}
         agents = payload["agent"] ||= {}
         raise ConfigurationError, "OpenCode agent configuration must be an object" unless agents.is_a?(Hash)
 
-        agents[TEXT_AGENT] = {
+        agents[agent_name] = {
           "mode" => "primary", "description" => "Text-only response",
           "prompt" => "Respond directly to the supplied prompt using only the provided information. Do not use tools.",
           "permission" => {"*" => "deny"}, "tools" => {"*" => false}
