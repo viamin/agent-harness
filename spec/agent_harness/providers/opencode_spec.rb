@@ -483,6 +483,52 @@ RSpec.describe AgentHarness::Providers::Opencode do
         expect(payload.dig("provider", "openrouter")).to eq("options" => {"timeout" => 30_000})
       end
 
+      it "uses a tool-free native agent and explicit title for text requests" do
+        allow(mock_executor).to receive(:execute).and_return(
+          AgentHarness::CommandExecutor::Result.new(stdout: "response", stderr: "", exit_code: 0, duration: 1.0)
+        )
+        runtime = AgentHarness::ProviderRuntime.new(
+          model: "zai-coding-plan/glm-5.3",
+          metadata: {config: {provider: {"zai-coding-plan" => {models: {"glm-5.3" => {}}}}}}
+        )
+
+        provider.send_message(prompt: "Assess the supplied evidence", mode: :text, tools: :none, provider_runtime: runtime)
+
+        expect(provider.supports_tool_control?).to be true
+        expect(mock_executor).to have_received(:execute) do |command, **options|
+          expect(command).to include("--agent", "agent-harness-text", "--title", "Agent Harness text request")
+          payload = JSON.parse(options.fetch(:preparation).file_writes.first.content)
+          expect(payload.fetch("permission")).to eq("*" => "deny")
+          expect(payload.dig("agent", "agent-harness-text", "permission")).to eq("*" => "deny")
+          expect(payload.dig("agent", "agent-harness-text", "tools")).to eq("*" => false)
+          expect(payload.dig("provider", "zai-coding-plan", "models")).to have_key("glm-5.3")
+        end
+        expect(runtime.metadata.dig(:config, :agent)).to be_nil
+      end
+
+      it "rejects conflicting text-agent flags before executing" do
+        allow(mock_executor).to receive(:execute)
+        runtime = AgentHarness::ProviderRuntime.new(flags: ["--agent=custom-private-agent"])
+
+        expect {
+          provider.send_message(prompt: "Private input", tools: :none, provider_runtime: runtime)
+        }.to raise_error(AgentHarness::ConfigurationError, "OpenCode tools: :none cannot select a custom CLI agent or title")
+        expect(mock_executor).not_to have_received(:execute)
+      end
+
+      it "materializes a text-only config without a runtime override" do
+        allow(mock_executor).to receive(:execute).and_return(
+          AgentHarness::CommandExecutor::Result.new(stdout: "response", stderr: "", exit_code: 0, duration: 1.0)
+        )
+
+        provider.send_message(prompt: "Hello", tools: :none)
+
+        expect(mock_executor).to have_received(:execute) do |_, **options|
+          payload = JSON.parse(options.fetch(:preparation).file_writes.first.content)
+          expect(payload.fetch("permission")).to eq("*" => "deny")
+        end
+      end
+
       it "executes opencode run with the prompt" do
         allow(mock_executor).to receive(:execute).and_return(
           AgentHarness::CommandExecutor::Result.new(

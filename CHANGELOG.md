@@ -2,6 +2,8 @@
 
 ### Bug Fixes
 
+* honor OpenCode `tools: :none` with a native text-only agent and fixed title while preserving runtime provider and privacy settings.
+
 * **api:** classify unusable empty chat responses, refusals, and truncations while preserving provider terminal diagnostics, partial tool state, usage, and cost ([#552](https://github.com/viamin/agent-harness/issues/552)).
 
 ### Features

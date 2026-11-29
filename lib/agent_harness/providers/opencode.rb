@@ -10,6 +10,7 @@ module AgentHarness
     # Provides integration with the OpenCode CLI tool.
     class Opencode < Base
       CLI_PACKAGE = "opencode-ai"
+      TEXT_AGENT = "agent-harness-text"
       SUPPORTED_CLI_VERSION = "1.19.5"
       SUPPORTED_CLI_REQUIREMENT = Gem::Requirement.new(">= #{SUPPORTED_CLI_VERSION}", "< 2.0.0").freeze
       INSTALL_COMMAND_PREFIX = ["npm", "install", "-g", "--ignore-scripts"].freeze
@@ -235,6 +236,10 @@ module AgentHarness
         }
       end
 
+      def supports_tool_control?
+        true
+      end
+
       def error_patterns
         COMMON_ERROR_PATTERNS
       end
@@ -277,6 +282,11 @@ module AgentHarness
           cmd += runtime.flags unless runtime.flags.empty?
         end
 
+        if options[:tools] == :none
+          validate_text_runtime_flags!(runtime)
+          cmd += ["--agent", TEXT_AGENT, "--title", "Agent Harness text request"]
+        end
+
         cmd << prompt
         cmd
       end
@@ -292,9 +302,11 @@ module AgentHarness
 
       def build_execution_preparation(options)
         runtime = options[:provider_runtime]
-        return nil unless runtime
+        text_only = options[:tools] == :none
+        return nil unless runtime || text_only
 
-        config_payload = opencode_config_payload(runtime)
+        config_payload = runtime ? opencode_config_payload(runtime) : {}
+        apply_text_request_config!(config_payload) if text_only
         return nil unless config_payload
 
         ExecutionPreparation.new(
@@ -306,6 +318,24 @@ module AgentHarness
             }
           ]
         )
+      end
+
+      def validate_text_runtime_flags!(runtime)
+        return unless runtime&.flags&.any? { |flag| %w[--agent --title].include?(flag.split("=", 2).first) }
+
+        raise ConfigurationError, "OpenCode tools: :none cannot select a custom CLI agent or title"
+      end
+
+      def apply_text_request_config!(payload)
+        payload["permission"] = {"*" => "deny"}
+        agents = payload["agent"] ||= {}
+        raise ConfigurationError, "OpenCode agent configuration must be an object" unless agents.is_a?(Hash)
+
+        agents[TEXT_AGENT] = {
+          "mode" => "primary", "description" => "Text-only response",
+          "prompt" => "Respond directly to the supplied prompt using only the provided information. Do not use tools.",
+          "permission" => {"*" => "deny"}, "tools" => {"*" => false}
+        }
       end
 
       def default_timeout

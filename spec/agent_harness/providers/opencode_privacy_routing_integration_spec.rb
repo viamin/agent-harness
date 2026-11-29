@@ -49,7 +49,7 @@ RSpec.describe "OpenCode privacy routing integration" do
     end
   end
 
-  it "sends both fields in the pinned CLI OpenRouter body to loopback only" do
+  it "preserves privacy and sends one tool-free text request through the pinned CLI to loopback only" do
     assert_pinned_cli!
     server = TCPServer.new("127.0.0.1", 0)
     requests = Queue.new
@@ -64,9 +64,10 @@ RSpec.describe "OpenCode privacy routing integration" do
       _stdout, stderr, status = decode_config(home, plan_config(overrides))
       expect(status).to be_success, stderr
 
-      provider.send_message(
+      response = provider.send_message(
         prompt: "Reply with OK",
         timeout: 60,
+        tools: :none,
         provider_runtime: runtime(
           env: {
             "HOME" => home,
@@ -82,6 +83,9 @@ RSpec.describe "OpenCode privacy routing integration" do
       expect(request.fetch(:path)).to end_with("/chat/completions")
       expect(body.fetch("provider")).to include("zdr" => true, "data_collection" => "deny")
       expect(request.fetch(:authorization)).to eq("Bearer dummy-loopback-key")
+      expect(Array(body["tools"])).to be_empty
+      expect(requests).to be_empty
+      expect(response.output.strip).to eq("OK")
     end
   ensure
     server&.close
