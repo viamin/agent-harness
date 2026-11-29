@@ -84,7 +84,7 @@ jobs:
       # Release
       - name: Publish gem with trusted publishing
         if: steps.existing.outputs.published != 'true'
-        uses: rubygems/release-gem@5c53f5308233b7c0f47411f0471b3faae6fa57b2
+        uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e
         with:
           # rubygems-await 0.5.4 calls a removed private RubyGems cache API.
           # Verification below uses the supported public version endpoint.
