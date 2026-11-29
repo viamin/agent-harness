@@ -416,6 +416,10 @@ module AgentHarness
       end
 
       def send_message(prompt:, **options)
+        if cli_text_request?(options)
+          return super(prompt: prompt, **options.merge(mode: :cli_text, tools: options.fetch(:tools, :none)))
+        end
+
         if options[:mode] == :text
           options = normalize_provider_runtime(options)
           skill_context = resolve_skills(options)
@@ -429,6 +433,10 @@ module AgentHarness
       end
 
       def plan_execution(prompt:, **options)
+        if cli_text_request?(options)
+          return super(prompt: prompt, **options.merge(mode: :cli_text, tools: options.fetch(:tools, :none)))
+        end
+
         if options[:mode] == :text
           raise ProviderError,
             "Anthropic text mode uses the HTTP transport and does not produce a CLI execution plan"
@@ -635,6 +643,8 @@ module AgentHarness
       ].freeze
 
       def build_command(prompt, options)
+        return build_cli_text_command(prompt, options) if options[:mode] == :cli_text
+
         cmd = [self.class.binary_name]
 
         cmd += ["--print", "--output-format=json"]
@@ -675,6 +685,43 @@ module AgentHarness
         cmd << prompt
 
         cmd
+      end
+
+      def build_env(options)
+        env = super
+        if options[:mode] == :cli_text
+          %w[ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS
+            CLAUDE_CODE_SIMPLE CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY].each do |key|
+            env[key] = nil
+          end
+        end
+        env
+      end
+
+      def cli_text_request?(options)
+        return false unless options[:mode] == :text
+        unless [nil, :http, :cli].include?(options[:text_transport])
+          raise ConfigurationError, "Unsupported Claude text transport"
+        end
+        options[:text_transport] == :cli
+      end
+
+      def build_cli_text_command(prompt, options)
+        unless options[:tools] == :none && !options[:dangerous_mode] && Array(options[:mcp_servers]).empty?
+          raise ConfigurationError, "Claude CLI text requests cannot enable tools, MCP servers, or dangerous mode"
+        end
+        runtime = options[:provider_runtime]
+        flags = Array(@config.default_flags) + Array(runtime&.flags)
+        unless flags.all? { |flag| flag == "--verbose" }
+          raise ConfigurationError, "Claude CLI text requests cannot override isolation with custom flags"
+        end
+
+        command = [self.class.binary_name, "--print", "--output-format=json", "--safe-mode",
+          "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+          "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands"]
+        model = runtime&.model || @config.model
+        command += ["--model", model] if model && !model.empty?
+        command + flags + ["--", prompt]
       end
 
       def parse_response(result, duration:)
@@ -736,7 +783,7 @@ module AgentHarness
       private
 
       def send_text_message(prompt, **options)
-        api_key = resolve_text_mode_api_key
+        api_key = resolve_text_mode_api_key(runtime: options[:provider_runtime])
         model = options[:model] || @config.model
         timeout = options[:timeout] || @config.timeout || default_timeout
         max_tokens = options[:max_tokens]
@@ -781,8 +828,14 @@ module AgentHarness
       #
       # @return [String] the API key
       # @raise [AuthMismatchError] if no API key is available
-      def resolve_text_mode_api_key
-        api_key = ENV["ANTHROPIC_API_KEY"]
+      def resolve_text_mode_api_key(runtime: nil)
+        api_key = if runtime&.unset_env&.include?("ANTHROPIC_API_KEY")
+          nil
+        elsif runtime&.env&.key?("ANTHROPIC_API_KEY")
+          runtime.env.fetch("ANTHROPIC_API_KEY")
+        else
+          ENV["ANTHROPIC_API_KEY"]
+        end
 
         if api_key.nil? || api_key.strip.empty?
           raise AuthMismatchError.new(

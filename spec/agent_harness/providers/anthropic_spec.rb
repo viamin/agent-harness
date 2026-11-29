@@ -1774,6 +1774,112 @@ RSpec.describe AgentHarness::Providers::Anthropic do
       end
     end
 
+    describe "HTTP text credential scope" do
+      before do
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("ANTHROPIC_API_KEY").and_return("ambient-key")
+      end
+
+      it "uses the request's API key instead of the ambient key" do
+        transport = instance_double(AgentHarness::TextTransport)
+        response = AgentHarness::Response.new(output: "answer", exit_code: 0, duration: 0.1, provider: :claude, metadata: {})
+        expect(AgentHarness::TextTransport).to receive(:new).with(api_key: "runner-key", logger: anything).and_return(transport)
+        allow(transport).to receive(:send_message).and_return(response)
+        runtime = AgentHarness::ProviderRuntime.new(env: {"ANTHROPIC_API_KEY" => "runner-key"})
+
+        expect(provider.send_message(prompt: "question", mode: :text, provider_runtime: runtime)).to eq(response)
+      end
+
+      it "does not use an ambient API key when the request unsets it" do
+        expect(AgentHarness::TextTransport).not_to receive(:new)
+        runtime = AgentHarness::ProviderRuntime.new(unset_env: ["ANTHROPIC_API_KEY"])
+        expect {
+          provider.send_message(prompt: "question", mode: :text, provider_runtime: runtime)
+        }.to raise_error(AgentHarness::AuthMismatchError)
+      end
+
+      it "does not replace an explicitly empty API key with the ambient key" do
+        expect(AgentHarness::TextTransport).not_to receive(:new)
+        runtime = AgentHarness::ProviderRuntime.new(env: {"ANTHROPIC_API_KEY" => " "})
+        expect {
+          provider.send_message(prompt: "question", mode: :text, provider_runtime: runtime)
+        }.to raise_error(AgentHarness::AuthMismatchError)
+      end
+    end
+
+    describe "CLI text transport" do
+      before do
+        config.default_flags = []
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with("ANTHROPIC_API_KEY").and_return(nil)
+      end
+
+      it "uses the CLI with subscription auth without invoking HTTP" do
+        expect(AgentHarness::TextTransport).not_to receive(:new)
+        expect(mock_executor).to receive(:execute) do |command, **_options|
+          expect(command).to include("--safe-mode", "--no-session-persistence", "--strict-mcp-config")
+          expect(command.each_cons(2).to_a).to include(["--tools", ""])
+          expect(command).not_to include("--bare", "--dangerously-skip-permissions")
+          AgentHarness::CommandExecutor::Result.new(
+            stdout: JSON.generate(type: "result", subtype: "success", is_error: false, result: "answer"),
+            stderr: "", exit_code: 0, duration: 0.1
+          )
+        end
+
+        response = provider.send_message(prompt: "question", mode: :text, text_transport: :cli)
+        expect(response.output).to eq("answer")
+        expect(response).to be_success
+      end
+
+      it "plans an isolated request with runtime model precedence and a positional prompt" do
+        runtime = AgentHarness::ProviderRuntime.new(model: "claude-sonnet-5")
+        plan = provider.plan_execution(prompt: "--resume this is text", mode: :text,
+          text_transport: :cli, provider_runtime: runtime)
+        expect(plan[:command].last(2)).to eq(["--", "--resume this is text"])
+        expect(plan[:command].each_cons(2).to_a).to include(["--model", "claude-sonnet-5"])
+        expect(plan[:command].each_cons(2).to_a).to include(["--mcp-config", '{"mcpServers":{}}'])
+      end
+
+      it "rejects flags that can override request isolation" do
+        config.default_flags = ["--resume", "previous-session"]
+        expect {
+          provider.plan_execution(prompt: "question", mode: :text, text_transport: :cli)
+        }.to raise_error(AgentHarness::ConfigurationError)
+      end
+
+      it "removes API billing credentials while preserving subscription authentication" do
+        runtime = AgentHarness::ProviderRuntime.new(env: {
+          "ANTHROPIC_API_KEY" => "test-api-key", "CLAUDE_CODE_OAUTH_TOKEN" => "test-oauth-token"
+        })
+        plan = provider.plan_execution(prompt: "question", mode: :text, text_transport: :cli, provider_runtime: runtime)
+        expect(plan[:env]["ANTHROPIC_API_KEY"]).to be_nil
+        expect(plan[:env]["ANTHROPIC_BASE_URL"]).to be_nil
+        expect(plan[:env]["CLAUDE_CODE_OAUTH_TOKEN"]).to eq("test-oauth-token")
+      end
+
+      it "rejects an unknown transport instead of using HTTP" do
+        expect(AgentHarness::TextTransport).not_to receive(:new)
+        expect {
+          provider.send_message(prompt: "question", mode: :text, text_transport: :unknown)
+        }.to raise_error(AgentHarness::ConfigurationError)
+      end
+
+      it "rejects explicit tools and dangerous mode" do
+        [{tools: :all}, {dangerous_mode: true}].each do |options|
+          expect {
+            provider.plan_execution(prompt: "question", mode: :text, text_transport: :cli, **options)
+          }.to raise_error(AgentHarness::ConfigurationError)
+        end
+      end
+
+      it "keeps tools disabled when a skill declares tools" do
+        AgentHarness.configuration.register_tool(:read_file, anthropic: "Read")
+        AgentHarness::Skills.register(:reader, description: "Reads files", instructions: "Read a file", tools: [:read_file])
+        plan = provider.plan_execution(prompt: "question", mode: :text, text_transport: :cli, skills: [:reader])
+        expect(plan[:command].each_cons(2).to_a).to include(["--tools", ""])
+      end
+    end
+
     describe "#execution_semantics" do
       it "returns the full provider contract" do
         semantics = provider.execution_semantics
