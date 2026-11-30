@@ -44,7 +44,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@f9c4492e86def3e644ab32a0ef185eda5b0c20d0
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
         with:
           # bundler-cache runs bundle install and restores the gem cache,
           # the same setup .github/workflows/sync-cli-pins.yml uses.
