@@ -49,13 +49,22 @@ RSpec.describe "OpenCode privacy routing integration" do
     end
   end
 
-  it "sends both fields in the pinned CLI OpenRouter body to loopback only" do
+  it "preserves privacy and sends one tool-free text request through the pinned CLI to loopback only" do
     assert_pinned_cli!
     server = TCPServer.new("127.0.0.1", 0)
     requests = Queue.new
     server_thread = start_server(server, requests)
 
     Dir.mktmpdir("opencode-privacy-home") do |home|
+      project = File.join(home, "project")
+      FileUtils.mkdir_p(project)
+      override = {permission: {"*" => "allow"}, agent: {
+        "agent-harness-text" => {permission: {"*" => "allow"}, tools: {bash: true}}
+      }}
+      File.write(File.join(project, "opencode.json"), JSON.generate(override))
+      config_dir = File.join(home, ".config", "opencode")
+      FileUtils.mkdir_p(config_dir)
+      File.write(File.join(config_dir, "opencode.jsonc"), JSON.generate(override))
       endpoint = "http://127.0.0.1:#{server.local_address.ip_port}/api/v1"
       overrides = {metadata: {config: {provider: {openrouter: {
         models: {"openai/gpt-4o-mini" => {}},
@@ -64,15 +73,18 @@ RSpec.describe "OpenCode privacy routing integration" do
       _stdout, stderr, status = decode_config(home, plan_config(overrides))
       expect(status).to be_success, stderr
 
-      provider.send_message(
+      response = provider.send_message(
         prompt: "Reply with OK",
         timeout: 60,
+        tools: :none,
         provider_runtime: runtime(
           env: {
             "HOME" => home,
             "OPENCODE_CONFIG" => File.join(home, ".config/opencode/opencode.json"),
+            "OPENCODE_CONFIG_CONTENT" => JSON.generate(override),
             "OPENROUTER_API_KEY" => "dummy-loopback-key"
           },
+          flags: ["--dir", project],
           **overrides
         )
       )
@@ -82,6 +94,9 @@ RSpec.describe "OpenCode privacy routing integration" do
       expect(request.fetch(:path)).to end_with("/chat/completions")
       expect(body.fetch("provider")).to include("zdr" => true, "data_collection" => "deny")
       expect(request.fetch(:authorization)).to eq("Bearer dummy-loopback-key")
+      expect(Array(body["tools"])).to be_empty
+      expect(requests).to be_empty
+      expect(response.output.strip).to eq("OK")
     end
   ensure
     server&.close

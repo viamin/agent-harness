@@ -874,6 +874,14 @@ Supply OpenCode provider definitions under `metadata[:config][:provider]`.
 Agent-harness preserves that provider map while applying normalized runtime
 fields such as `model` and `base_url` to their corresponding OpenCode keys.
 
+OpenCode requests with `tools: :none` use a fresh local text-only agent with
+tools disabled and permissions denied. A fixed title avoids an extra model
+request. Text mode ignores repository configuration and enforces its config over
+ambient inline settings; supply custom provider definitions through runtime
+`metadata[:config]`. Attach, command, session-resumption, agent, and title flags
+are rejected in text mode. Ordinary coding requests retain their configuration.
+Prompts beginning with CLI option text remain literal input.
+
 OpenRouter privacy routing is an explicit request requirement. Set it on the
 runtime rather than relying on raw OpenCode config fields:
 
