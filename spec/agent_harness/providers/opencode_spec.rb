@@ -299,7 +299,13 @@ RSpec.describe AgentHarness::Providers::Opencode do
         expect(result).to eq(
           healthy: false,
           reason: "MiniMax Token Plan rate limit reached",
-          error_category: :rate_limited
+          error_category: :rate_limited,
+          diagnostics: {
+            category: :transient,
+            code: :rate_limited,
+            retryable: true,
+            stage: :provider_request
+          }
         )
         expect(transport).to have_received(:call).with(hash_including(
           timeout: {read_seconds: 5},
@@ -349,6 +355,21 @@ RSpec.describe AgentHarness::Providers::Opencode do
         expect(result[:reset_at]).to be_within(0.1).of(Time.httpdate(reset_at.httpdate))
       end
 
+      it "omits an oversized finite Retry-After header and derived reset time" do
+        adapter = AgentHarness::Api::RubyLlmChatAdapter.new
+        live_transport = AgentHarness::Api::ChatTransport.new(adapter: adapter)
+        live_provider = described_class.new(executor: mock_executor, preflight_transport: live_transport)
+        response = Faraday::Response.new(status: 429, response_headers: {"Retry-After" => "1e308"})
+        allow(adapter).to receive(:call).and_raise(
+          RubyLLM::RateLimitError.new("rate limited", response: response)
+        )
+
+        result = live_provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
+
+        expect(result[:diagnostics]).not_to have_key(:retry_after_seconds)
+        expect(result).not_to have_key(:reset_at)
+      end
+
       it "keeps successful agent text mentioning a limit healthy" do
         allow(transport).to receive(:call).and_return(
           status: :succeeded,
@@ -371,8 +392,101 @@ RSpec.describe AgentHarness::Providers::Opencode do
         expect(result).to eq(
           healthy: false,
           reason: "MiniMax preflight request failed",
-          error_category: :transient
+          error_category: :transient,
+          diagnostics: {
+            category: :transient,
+            code: :connection_failed,
+            retryable: true,
+            stage: :provider_request
+          }
         )
+      end
+
+      [
+        [{category: :authentication, code: :invalid_credential, retryable: false, http_status: 401},
+          {category: :authentication, code: :invalid_credential, http_status: 401, retryable: false,
+           stage: :provider_request}],
+        [{category: :configuration, code: :invalid_configuration, retryable: false, http_status: 404},
+          {category: :configuration, code: :invalid_configuration, http_status: 404, retryable: false,
+           stage: :provider_request}],
+        [{category: :context_length, code: :context_length_exceeded, retryable: false},
+          {category: :context_length, code: :context_length_exceeded, retryable: false,
+           stage: :provider_request}],
+        [{category: :transient, code: :timeout, retryable: true},
+          {category: :transient, code: :timeout, retryable: true, stage: :provider_request}],
+        [{category: :transient, code: :service_unavailable, retryable: true, http_status: 503},
+          {category: :transient, code: :service_unavailable, http_status: 503, retryable: true,
+           stage: :provider_request}]
+      ].each do |error, diagnostics|
+        it "retains allowlisted #{error[:code]} preflight diagnostics" do
+          allow(transport).to receive(:call).and_return(status: :failed, error: error)
+
+          result = provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
+
+          expect(result).to include(healthy: false, error_category: error[:category], diagnostics: diagnostics)
+        end
+      end
+
+      it "retains safe rate-limit diagnostics and the existing reset contract" do
+        allow(transport).to receive(:call).and_return(
+          status: :failed,
+          error: {category: :transient, code: :rate_limited, retryable: true, http_status: 429,
+                  retry_after_seconds: 30}
+        )
+
+        result = provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
+
+        expect(result[:diagnostics]).to eq(
+          category: :transient, code: :rate_limited, http_status: 429, retryable: true,
+          retry_after_seconds: 30.0, stage: :provider_request
+        )
+        expect(result[:reset_at]).to be_within(0.1).of(Time.now.utc + 30)
+      end
+
+      it "drops raw and unrecognized provider diagnostics" do
+        secret = "minimax-secret-value"
+        allow(transport).to receive(:call).and_return(
+          status: :failed,
+          error: {category: secret, code: secret, retryable: secret, http_status: "401 #{secret}",
+                  retry_after_seconds: "30 #{secret}", message: secret,
+                  endpoint: "https://#{secret}@api.example", response: {body: secret}, api_key: secret}
+        )
+
+        result = provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
+
+        expect(result[:diagnostics]).to eq(category: :unknown, code: :unclassified_provider_error,
+          stage: :provider_request)
+        expect(result.to_s).not_to include(secret)
+      end
+
+      it "identifies unavailable endpoint and model diagnostics as request validation failures" do
+        missing_endpoint = AgentHarness::ProviderRuntime.new(
+          model: "MiniMax-M3", api_provider: "minimax", env: {"MINIMAX_API_KEY" => "secret"}
+        )
+        missing_model = AgentHarness::ProviderRuntime.new(
+          base_url: "https://api.minimax.example", api_provider: "minimax",
+          env: {"MINIMAX_API_KEY" => "secret"}
+        )
+
+        results = [missing_endpoint, missing_model].map do |invalid_runtime|
+          provider.preflight_check(env: invalid_runtime.env, timeout: 5, provider_runtime: invalid_runtime)
+        end
+
+        expect(results.map { |result| result[:reason] }).to eq([
+          "MiniMax preflight requires an API endpoint",
+          "MiniMax preflight requires a model"
+        ])
+        expect(results).to all(include(
+          healthy: false,
+          error_category: :configuration,
+          diagnostics: {
+            category: :configuration,
+            code: :invalid_configuration,
+            retryable: false,
+            stage: :request_validation
+          }
+        ))
+        expect(transport).not_to have_received(:call)
       end
 
       it "does not probe non-MiniMax runtimes" do

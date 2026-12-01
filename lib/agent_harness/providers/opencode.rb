@@ -37,6 +37,17 @@ module AgentHarness
       VERSION_REQUIREMENT_STRINGS = SUPPORTED_CLI_REQUIREMENT.requirements
         .map { |op, ver| "#{op} #{ver}".freeze }
         .freeze
+      PREFLIGHT_DIAGNOSTIC_CATEGORIES = %i[
+        authentication authorization billing cancelled configuration context_length invalid_request
+        invalid_response transient unknown unsupported
+      ].freeze
+      PREFLIGHT_DIAGNOSTIC_CODES = %i[
+        billing_unavailable cancelled connection_failed empty_response invalid_configuration invalid_credential
+        invalid_request invalid_tool_arguments overloaded permission_denied rate_limited refusal server_error
+        context_length_exceeded service_unavailable timeout unclassified_provider_error unsupported_capability
+      ].freeze
+      # Keep persisted diagnostics and derived reset timestamps within a useful troubleshooting window.
+      MAX_PREFLIGHT_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60
 
       class << self
         def provider_name
@@ -264,7 +275,17 @@ module AgentHarness
 
         minimax_preflight_failure(result[:error])
       rescue ArgumentError => e
-        {healthy: false, reason: e.message, error_category: :configuration}
+        {
+          healthy: false,
+          reason: e.message,
+          error_category: :configuration,
+          diagnostics: {
+            category: :configuration,
+            code: :invalid_configuration,
+            retryable: false,
+            stage: :request_validation
+          }
+        }
       end
 
       protected
@@ -348,22 +369,46 @@ module AgentHarness
       def minimax_preflight_failure(error)
         return minimax_rate_limit_failure(error) if error&.dig(:code)&.to_sym == :rate_limited
 
+        diagnostics = minimax_preflight_diagnostics(error)
         {
           healthy: false,
           reason: "MiniMax preflight request failed",
-          error_category: error&.dig(:category) || :transient
+          error_category: diagnostics[:category],
+          diagnostics: diagnostics
         }
       end
 
       def minimax_rate_limit_failure(error)
+        diagnostics = minimax_preflight_diagnostics(error)
         result = {
           healthy: false,
           reason: "MiniMax Token Plan rate limit reached",
-          error_category: :rate_limited
+          error_category: :rate_limited,
+          diagnostics: diagnostics
         }
-        retry_after = error[:retry_after_seconds]
+        retry_after = diagnostics[:retry_after_seconds]
         result[:reset_at] = Time.now.utc + retry_after if retry_after
         result
+      end
+
+      def minimax_preflight_diagnostics(error)
+        error ||= {}
+        category = allowlisted_preflight_value(error[:category], PREFLIGHT_DIAGNOSTIC_CATEGORIES, :unknown)
+        code = allowlisted_preflight_value(error[:code], PREFLIGHT_DIAGNOSTIC_CODES, :unclassified_provider_error)
+        diagnostics = {category: category, code: code}
+        diagnostics[:http_status] = error[:http_status] if error[:http_status].is_a?(Integer) && error[:http_status].between?(100, 599)
+        diagnostics[:retryable] = error[:retryable] if [true, false].include?(error[:retryable])
+        retry_after = Float(error[:retry_after_seconds], exception: false)
+        if retry_after&.finite? && retry_after.between?(0, MAX_PREFLIGHT_RETRY_AFTER_SECONDS)
+          diagnostics[:retry_after_seconds] = retry_after
+        end
+        diagnostics[:stage] = :provider_request
+        diagnostics
+      end
+
+      def allowlisted_preflight_value(value, allowed, fallback)
+        normalized = value.to_sym if value.is_a?(String) || value.is_a?(Symbol)
+        allowed.include?(normalized) ? normalized : fallback
       end
 
       def opencode_config_payload(runtime)

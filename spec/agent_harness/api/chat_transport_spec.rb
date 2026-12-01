@@ -88,6 +88,17 @@ RSpec.describe AgentHarness::Api::ChatTransport do
     ))
   end
 
+  it "retains an HTTP status as a safe provider diagnostic" do
+    response = Faraday::Response.new(status: 503)
+    allow(adapter).to receive(:call).and_raise(RubyLLM::ServiceUnavailableError.new("secret body", response: response))
+
+    result = transport.call(request)
+
+    expect(result[:error]).to include(category: :transient, code: :service_unavailable,
+      retryable: true, http_status: 503)
+    expect(result[:error].to_s).not_to include("secret body")
+  end
+
   it "classifies reasoning-only output without discarding safe continuation state" do
     provider_state = {protocol: :responses, output: [{"type" => "reasoning", "id" => "reasoning-1"}]}
     allow(adapter).to receive(:call).and_return(
@@ -469,6 +480,7 @@ RSpec.describe AgentHarness::Api::ChatTransport do
     expect(result[:error]).to eq(
       category: :invalid_request,
       code: :invalid_request,
+      http_status: 400,
       retryable: false,
       message: "Chat request failed (invalid_request/invalid_request)"
     )

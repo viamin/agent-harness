@@ -295,7 +295,8 @@ module AgentHarness
               start_time: start_time,
               error_category: normalize_preflight_error_category(preflight[:error_category]),
               check: :preflight,
-              reset_at: preflight[:reset_at]
+              reset_at: preflight[:reset_at],
+              diagnostics: preflight[:diagnostics]
             )
           end
         end
