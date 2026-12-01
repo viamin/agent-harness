@@ -164,6 +164,7 @@ module AgentHarness
           timeout: timeout,
           env: build_env(options),
           preparation: preparation,
+          stdin_data: prompt_stdin_data(prompt, options),
           **exec_opts
         )
         duration = Time.now - start_time
@@ -197,7 +198,7 @@ module AgentHarness
 
         response
       rescue ExtensionCompatibilityError, ConfigurationError, McpConfigurationError, McpUnsupportedError,
-        McpTransportUnsupportedError
+        McpTransportUnsupportedError, UnsupportedInputTransportError
         raise
       rescue => e
         handle_error(e, prompt: prompt, options: options)
@@ -207,7 +208,7 @@ module AgentHarness
       #
       # @param prompt [String] the prompt to send
       # @param options [Hash] additional options
-      # @return [Hash] with :command, :env, and :preparation keys
+      # @return [Hash] with :command, :env, :preparation, and optional :stdin_data keys
       def plan_execution(prompt:, **options)
         log_debug("plan_execution_start", prompt_length: prompt.length, options: options.keys)
 
@@ -240,13 +241,16 @@ module AgentHarness
         options = normalize_mcp_servers(options)
         validate_mcp_servers!(options[:mcp_servers]) if options[:mcp_servers]&.any?
 
-        {
+        plan = {
           command: build_command(prompt, options),
           env: build_env(options),
           preparation: build_execution_preparation(options)
         }
+        stdin_data = prompt_stdin_data(prompt, options)
+        plan[:stdin_data] = stdin_data unless stdin_data.nil?
+        plan
       rescue ExtensionCompatibilityError, ConfigurationError, McpConfigurationError, McpUnsupportedError,
-        McpTransportUnsupportedError
+        McpTransportUnsupportedError, UnsupportedInputTransportError
         raise
       rescue => e
         handle_error(e, prompt: prompt, options: options)
@@ -1018,6 +1022,7 @@ module AgentHarness
           on_stdout_chunk: options[:on_stdout_chunk],
           on_stderr_chunk: options[:on_stderr_chunk],
           on_heartbeat: options[:on_heartbeat],
+          cancellation: options[:cancellation],
           observer: options[:execution_observer] || options[:observer]
         }.reject { |_, value| value.nil? }
 
@@ -1035,12 +1040,24 @@ module AgentHarness
       rescue ArgumentError => e
         unknown_keyword_message = e.message
         raise unless unknown_keyword_message.start_with?("unknown keyword", "unknown keywords")
+        if !stdin_data.nil? && unknown_keyword_message.include?(":stdin_data")
+          raise UnsupportedInputTransportError.new(
+            "Injected executor #{@executor.class}#execute does not support the stdin_data: input transport required by #{self.class.provider_name}",
+            provider: self.class.provider_name,
+            transport: :stdin,
+            original_error: e
+          )
+        end
         raise unless unknown_keyword_message.include?(":preparation")
 
         raise ProviderError.new(
           "Injected executor #{@executor.class}#execute must accept the preparation: keyword argument",
           original_error: e
         )
+      end
+
+      def prompt_stdin_data(_prompt, _options)
+        nil
       end
 
       def track_tokens(response)

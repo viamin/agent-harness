@@ -58,12 +58,13 @@ module AgentHarness
     # @param heartbeat_interval [Integer, Float] heartbeat interval in seconds
     # @param observer [Object, nil] optional observer responding to
     #   +on_stdout_chunk+, +on_stderr_chunk+, and +on_heartbeat+
+    # @param cancellation [#call, nil] cooperative cancellation callback
     # @return [Result] execution result
     # @raise [TimeoutError] if the command times out
     # @raise [IdleTimeoutError] if the command exceeds the idle timeout
     def execute(command, timeout: nil, idle_timeout: nil, env: {}, stdin_data: nil, preparation: nil,
       on_stdout_chunk: nil, on_stderr_chunk: nil, on_heartbeat: nil,
-      heartbeat_interval: 1.0, observer: nil)
+      heartbeat_interval: 1.0, observer: nil, cancellation: nil)
       validate_duration!(timeout, name: :timeout, allow_nil: true)
       validate_duration!(idle_timeout, name: :idle_timeout, allow_nil: true)
       validate_duration!(heartbeat_interval, name: :heartbeat_interval, allow_nil: true)
@@ -109,7 +110,8 @@ module AgentHarness
           on_stderr_chunk: on_stderr_chunk,
           on_heartbeat: on_heartbeat,
           heartbeat_interval: heartbeat_interval,
-          observer: observer
+          observer: observer,
+          cancellation: cancellation
         )
       rescue TimeoutError => e
         raise e if e.is_a?(IdleTimeoutError)
@@ -610,7 +612,7 @@ module AgentHarness
     end
 
     def execute_streaming(cmd_array, timeout:, idle_timeout:, env:, stdin_data:,
-      on_stdout_chunk:, on_stderr_chunk:, on_heartbeat:, heartbeat_interval:, observer:)
+      on_stdout_chunk:, on_stderr_chunk:, on_heartbeat:, heartbeat_interval:, observer:, cancellation:)
       stdout = +""
       stderr = +""
 
@@ -646,6 +648,7 @@ module AgentHarness
         }
 
         until streams.empty? && stdin.nil?
+          check_cancellation!(cancellation, wait_thr, cmd_array)
           ready = IO.select(streams.keys, stdin ? [stdin] : nil, nil, 0)
 
           if ready
@@ -719,7 +722,7 @@ module AgentHarness
               elapsed: now - start_time,
               idle_for: now - last_output_at,
               heartbeat_age: now - last_heartbeat_at,
-              heartbeat_requested: on_heartbeat || observer_responds_to?(observer, :on_heartbeat)
+              heartbeat_requested: cancellation || on_heartbeat || observer_responds_to?(observer, :on_heartbeat)
             )
           )
 
@@ -765,7 +768,8 @@ module AgentHarness
             on_heartbeat: on_heartbeat,
             observer: observer,
             heartbeat_interval: heartbeat_interval,
-            last_heartbeat_at: last_heartbeat_at
+            last_heartbeat_at: last_heartbeat_at,
+            cancellation: cancellation
           )
         end
 
@@ -927,10 +931,11 @@ module AgentHarness
     # Called after all streams are closed when the child is still running.
     def supervise_process_exit(wait_thr, timeout:, idle_timeout:, start_time:,
       last_output_at:, cmd_array:, on_heartbeat:, observer:,
-      heartbeat_interval:, last_heartbeat_at:)
+      heartbeat_interval:, last_heartbeat_at:, cancellation:)
       loop do
         break if process_exited?(wait_thr)
 
+        check_cancellation!(cancellation, wait_thr, cmd_array)
         now = monotonic_time
         check_wall_timeout!(timeout, now - start_time, wait_thr, cmd_array)
         check_idle_timeout!(idle_timeout, now - last_output_at, wait_thr, cmd_array)
@@ -951,7 +956,7 @@ module AgentHarness
           elapsed: now - start_time,
           idle_for: now - last_output_at,
           heartbeat_age: now - last_heartbeat_at,
-          heartbeat_requested: on_heartbeat || observer_responds_to?(observer, :on_heartbeat)
+          heartbeat_requested: cancellation || on_heartbeat || observer_responds_to?(observer, :on_heartbeat)
         )
         # Sleep briefly before re-checking, bounded by the next deadline
         sleep([wait_timeout || 0.1, 0.1].min)
@@ -990,6 +995,13 @@ module AgentHarness
       terminate_process(wait_thr)
       raise IdleTimeoutError,
         "Command exceeded idle timeout after #{idle_timeout} seconds: #{cmd_array.first}"
+    end
+
+    def check_cancellation!(cancellation, wait_thr, cmd_array)
+      return unless cancellation&.call
+
+      terminate_process(wait_thr)
+      raise CancelledError, "Command cancelled: #{cmd_array.first}"
     end
 
     def should_emit_heartbeat?(callback, observer, heartbeat_interval, heartbeat_age)

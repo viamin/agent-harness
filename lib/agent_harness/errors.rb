@@ -42,6 +42,16 @@ module AgentHarness
 
   class CommandExecutionError < Error; end
 
+  class UnsupportedInputTransportError < ProviderError
+    attr_reader :provider, :transport
+
+    def initialize(message = nil, provider: nil, transport: nil, **kwargs)
+      @provider = provider
+      @transport = transport
+      super(message, **kwargs)
+    end
+  end
+
   # Raised when a caller cancels a request before a transport attempt.
   class CancelledError < Error; end
 

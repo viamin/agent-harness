@@ -484,6 +484,10 @@ RSpec.describe AgentHarness::Providers::Codex do
     end
 
     describe "#execution_semantics" do
+      it "reports stdin prompt delivery" do
+        expect(provider.execution_semantics[:prompt_delivery]).to eq(:stdin)
+      end
+
       it "reports sandbox_aware as true" do
         expect(provider.execution_semantics[:sandbox_aware]).to be true
       end
@@ -494,6 +498,22 @@ RSpec.describe AgentHarness::Providers::Codex do
 
       it "reports output_format as json" do
         expect(provider.execution_semantics[:output_format]).to eq(:json)
+      end
+    end
+
+    describe "#plan_execution" do
+      it "exposes the exact prompt as stdin data while preserving execution flags" do
+        runtime = AgentHarness::ProviderRuntime.new(model: "gpt-5", flags: ["--ephemeral"])
+        prompt = "Unicode ☃; $(echo untouched) ' \" &\n"
+
+        plan = provider.plan_execution(prompt: prompt, session: "session-123", provider_runtime: runtime)
+
+        expect(plan[:command]).to eq([
+          "codex", "exec", "--json", "--session", "session-123",
+          "--model", "gpt-5", "--ephemeral", "-"
+        ])
+        expect(plan[:stdin_data]).to equal(prompt)
+        expect(plan[:command]).not_to include(prompt)
       end
     end
 
@@ -509,19 +529,35 @@ RSpec.describe AgentHarness::Providers::Codex do
         )
       end
 
-      it "builds command with exec subcommand, --json flag, and positional prompt" do
+      it "builds command with exec subcommand, --json flag, and stdin sentinel" do
         expect(mock_executor).to receive(:execute).with(
-          ["codex", "exec", "--json", "Hello"],
-          anything
+          ["codex", "exec", "--json", "-"],
+          hash_including(stdin_data: "Hello")
         ).and_return(success_result)
 
         provider.send_message(prompt: "Hello")
       end
 
+      it "raises a typed actionable error when the executor cannot accept stdin" do
+        unsupported_executor = Class.new do
+          def execute(_command, timeout: nil, env: {}, preparation: nil)
+          end
+        end.new
+        provider = described_class.new(executor: unsupported_executor)
+
+        expect { provider.send_message(prompt: "secret prompt") }
+          .to raise_error(AgentHarness::UnsupportedInputTransportError) { |error|
+            expect(error.provider).to eq(:codex)
+            expect(error.transport).to eq(:stdin)
+            expect(error.message).to include("stdin_data:")
+            expect(error.message).not_to include("secret prompt")
+          }
+      end
+
       it "includes session flags when session is provided" do
         expect(mock_executor).to receive(:execute).with(
-          ["codex", "exec", "--json", "--session", "session-123", "Hello"],
-          anything
+          ["codex", "exec", "--json", "--session", "session-123", "-"],
+          hash_including(stdin_data: "Hello")
         ).and_return(success_result)
 
         provider.send_message(prompt: "Hello", session: "session-123")
@@ -534,8 +570,8 @@ RSpec.describe AgentHarness::Providers::Codex do
         it "includes --full-auto to skip nested sandboxing" do
           allow(docker_executor).to receive(:is_a?).with(AgentHarness::DockerCommandExecutor).and_return(true)
           expect(docker_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--full-auto", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--full-auto", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello")
@@ -544,8 +580,8 @@ RSpec.describe AgentHarness::Providers::Codex do
         it "uses only the bypass flag when externally sandboxed, skipping --full-auto" do
           allow(docker_executor).to receive(:is_a?).with(AgentHarness::DockerCommandExecutor).and_return(true)
           expect(docker_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", externally_sandboxed: true)
@@ -555,8 +591,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "when dangerous_mode is requested" do
         it "includes --full-auto" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--full-auto", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--full-auto", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", dangerous_mode: true)
@@ -588,8 +624,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "includes default_flags in the command" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--quiet", "--no-color", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--quiet", "--no-color", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider_with_flags.send_message(prompt: "Hello")
@@ -607,8 +643,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "strips --full-auto from default_flags to avoid sandbox mode conflict" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--quiet", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--quiet", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider_with_full_auto.send_message(prompt: "Hello")
@@ -1012,8 +1048,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "with dangerous_mode option" do
         it "includes --full-auto flag" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--full-auto", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--full-auto", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", dangerous_mode: true)
@@ -1023,8 +1059,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "with externally_sandboxed option" do
         it "includes bypass flag compatible with current codex cli" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", externally_sandboxed: true)
@@ -1041,8 +1077,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "includes bypass flag from config" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           sandboxed_provider.send_message(prompt: "Hello")
@@ -1052,8 +1088,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "with both dangerous_mode and externally_sandboxed" do
         it "uses only the bypass flag, skipping --full-auto to avoid sandbox mode conflict" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", dangerous_mode: true, externally_sandboxed: true)
@@ -1070,8 +1106,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "does not include bypass flag when per-call option is false" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "Hello"],
-            anything
+            ["codex", "exec", "--json", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           sandboxed_provider.send_message(prompt: "Hello", externally_sandboxed: false)
