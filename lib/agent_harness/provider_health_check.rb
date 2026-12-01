@@ -279,6 +279,7 @@ module AgentHarness
         # process, so its network view may not match a containerised or
         # remote executor. Skipping it avoids marking a provider unhealthy
         # when only the host cannot reach the endpoint.
+        preflight_diagnostics = nil
         if provider_preflight_allowed
           preflight_env = build_preflight_env(provider_instance, provider_runtime)
           preflight = run_provider_preflight(
@@ -287,6 +288,7 @@ module AgentHarness
             timeout: timeout,
             provider_runtime: provider_runtime
           )
+          preflight_diagnostics = preflight[:diagnostics]
           unless preflight[:healthy]
             return build_result(
               name: provider_name,
@@ -364,7 +366,9 @@ module AgentHarness
             error_category: normalize_smoke_error_category(smoke[:error_category], smoke[:message]),
             check: :smoke_test,
             model: smoke[:model],
-            recovery: smoke[:recovery]
+            recovery: smoke[:recovery],
+            diagnostics: smoke[:diagnostics],
+            preflight_diagnostics: preflight_diagnostics
           )
         end
 
@@ -397,7 +401,9 @@ module AgentHarness
           message: message,
           start_time: start_time,
           check: :smoke_test,
-          model: smoke[:model]
+          model: smoke[:model],
+          diagnostics: smoke[:diagnostics],
+          preflight_diagnostics: preflight_diagnostics
         )
       end
 
@@ -527,11 +533,11 @@ module AgentHarness
         case normalized&.to_sym
         when :installation
           :installation
-        when :auth_expired, :authentication
+        when :auth_expired, :authentication, :authorization
           :authentication
         when :rate_limited, :rate_limit
           :rate_limit
-        when :quota_exceeded, :quota
+        when :billing, :quota_exceeded, :quota
           :quota
         when :subscription_model_rejected
           :subscription_model_rejected
@@ -550,15 +556,15 @@ module AgentHarness
         case category&.to_sym
         when :installation
           :installation
-        when :auth_expired, :authentication
+        when :auth_expired, :authentication, :authorization
           :authentication
         when :rate_limited, :rate_limit
           :rate_limit
-        when :quota_exceeded, :quota
+        when :billing, :quota_exceeded, :quota
           :quota
         when :timeout
           :timeout
-        when :configuration
+        when :configuration, :invalid_request, :unsupported
           :configuration
         else
           :transient
