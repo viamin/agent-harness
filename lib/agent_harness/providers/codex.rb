@@ -826,7 +826,7 @@ module AgentHarness
 
       def execution_semantics
         {
-          prompt_delivery: :arg,
+          prompt_delivery: :stdin,
           output_format: :json,
           sandbox_aware: true,
           uses_subcommand: true,
@@ -1086,9 +1086,13 @@ module AgentHarness
 
         cmd += test_command_overrides if options[:smoke_test]
 
-        cmd << prompt
+        cmd << "-"
 
         cmd
+      end
+
+      def prompt_stdin_data(prompt, _options)
+        prompt
       end
 
       def build_env(options)
