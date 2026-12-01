@@ -155,6 +155,22 @@ RSpec.describe AgentHarness::CommandExecutor do
         expect(elapsed).to be < 3
       end
 
+      it "honors cancellation while draining descendant-held pipes" do
+        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        cancellation = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at >= 0.1 }
+
+        expect {
+          executor.execute(
+            ["sh", "-c", "sleep 10 & exit 0"],
+            cancellation: cancellation,
+            timeout: 5
+          )
+        }.to raise_error(AgentHarness::CancelledError)
+
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        expect(elapsed).to be < 3
+      end
+
       it "enforces idle timeout during post-exit drain of descendant-held pipes" do
         stdin = instance_double(IO, close: nil, closed?: false)
         stdout_io = instance_double(IO, close: nil)

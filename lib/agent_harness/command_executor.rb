@@ -666,7 +666,8 @@ module AgentHarness
             if process_exited?(wait_thr)
               stdin, last_output_at = finalize_exited_process(
                 stdin, streams, observer, last_output_at, wait_thr,
-                timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array
+                timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array,
+                cancellation: cancellation
               )
               next
             end
@@ -691,7 +692,8 @@ module AgentHarness
           if process_exited?(wait_thr)
             stdin, last_output_at = finalize_exited_process(
               stdin, streams, observer, last_output_at, wait_thr,
-              timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array
+              timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array,
+              cancellation: cancellation
             )
             next
           end
@@ -730,7 +732,8 @@ module AgentHarness
             if process_exited?(wait_thr)
               stdin, last_output_at = finalize_exited_process(
                 stdin, streams, observer, last_output_at, wait_thr,
-                timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array
+                timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array,
+                cancellation: cancellation
               )
             end
             next
@@ -750,7 +753,8 @@ module AgentHarness
           if process_exited?(wait_thr)
             stdin, last_output_at = finalize_exited_process(
               stdin, streams, observer, last_output_at, wait_thr,
-              timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array
+              timeout: timeout, idle_timeout: idle_timeout, start_time: start_time, cmd_array: cmd_array,
+              cancellation: cancellation
             )
           end
         end
@@ -892,12 +896,16 @@ module AgentHarness
     #
     # Uses nonblocking reads with timeout supervision so that descendant
     # processes holding stdout/stderr open cannot hang past the configured
-    # wall-clock or idle timeout.
+    # wall-clock or idle timeout. Honors cooperative cancellation on each
+    # drain iteration so a descendant still holding the pipes open cannot
+    # defer an active cancellation (indefinitely when no timeout is set, or
+    # misreported as a TimeoutError otherwise).
     def finalize_exited_process(stdin, streams, observer, last_output_at, wait_thr,
-      timeout: nil, idle_timeout: nil, start_time: nil, cmd_array: nil)
+      timeout: nil, idle_timeout: nil, start_time: nil, cmd_array: nil, cancellation: nil)
       close_stream(stdin) if stdin
 
       until streams.empty?
+        check_cancellation!(cancellation, wait_thr, cmd_array)
         ready = IO.select(streams.keys, nil, nil, 0.1)
 
         if ready
