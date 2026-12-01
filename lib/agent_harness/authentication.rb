@@ -198,7 +198,8 @@ module AgentHarness
       # @return [Hash] credential in claudeAiOauth shape:
       #   +{ claudeAiOauth: { accessToken:, refreshToken:, expiresAt: } }+
       # @raise [UnsupportedAuthFlowError] if provider doesn't support token exchange
-      # @raise [AuthenticationError] if the refresh token is missing, reused, or exchange fails
+      # @raise [AuthenticationError] if refresh material is missing or unrecoverable
+      # @raise [CredentialRefreshError] for classified transient or malformed renewal failures
       def exchange_refresh_token(provider_name, **options)
         provider_name = provider_name.to_sym
         provider = resolve_provider(provider_name)
@@ -215,7 +216,7 @@ module AgentHarness
 
         case provider_name
         when :claude, :anthropic
-          exchange_claude_refresh_token
+          exchange_claude_refresh_token(**options)
         else
           raise UnsupportedAuthFlowError,
             "Token exchange is not yet implemented for provider #{provider_name}"
@@ -483,7 +484,8 @@ module AgentHarness
       # Token endpoint used for Claude OAuth refresh-token exchange.
       CLAUDE_TOKEN_ENDPOINT = URI("https://claude.ai/oauth/token").freeze
 
-      def exchange_claude_refresh_token
+      def exchange_claude_refresh_token(timeout: 10)
+        validate_claude_refresh_timeout!(timeout)
         credentials_path = claude_credentials_path
         lock_path = "#{credentials_path}.lock"
 
@@ -500,11 +502,14 @@ module AgentHarness
           unless refresh_token
             raise AuthenticationError.new(
               "No refresh token found in Claude credentials",
-              provider: :claude
+              provider: :claude,
+              error_code: :missing_refresh_token
             )
           end
 
-          response_body = post_token_exchange(refresh_token)
+          response_body = post_token_exchange(refresh_token, timeout: timeout)
+
+          validate_claude_token_response!(response_body)
 
           access_token = response_body["access_token"]
           new_refresh_token = response_body["refresh_token"]
@@ -512,11 +517,13 @@ module AgentHarness
 
           expires_at = expires_in ? (Time.now + expires_in).iso8601 : nil
 
-          oauth_block = {
+          existing_oauth = credentials["claudeAiOauth"]
+          oauth_block = existing_oauth.is_a?(Hash) ? existing_oauth.dup : {}
+          oauth_block.merge!({
             "accessToken" => access_token,
             "refreshToken" => new_refresh_token,
             "expiresAt" => expires_at
-          }
+          })
 
           credentials["claudeAiOauth"] = oauth_block
           credentials["oauth_token"] = access_token
@@ -539,11 +546,11 @@ module AgentHarness
         end
       end
 
-      def post_token_exchange(refresh_token)
+      def post_token_exchange(refresh_token, timeout: 10)
         http = Net::HTTP.new(CLAUDE_TOKEN_ENDPOINT.host, CLAUDE_TOKEN_ENDPOINT.port)
         http.use_ssl = true
-        http.open_timeout = 10
-        http.read_timeout = 10
+        http.open_timeout = timeout
+        http.read_timeout = timeout
 
         request = Net::HTTP::Post.new(CLAUDE_TOKEN_ENDPOINT.path)
         request["Content-Type"] = "application/json"
@@ -556,27 +563,109 @@ module AgentHarness
 
         body = begin
           JSON.parse(response.body)
-        rescue JSON::ParserError
+        rescue JSON::ParserError, TypeError
           {}
         end
 
-        unless response.is_a?(Net::HTTPSuccess)
-          error_code = body["error"] || body["code"]
-          if error_code.to_s.match?(/refresh_token_reused/i)
-            raise AuthenticationError.new(
-              "Refresh token has already been used (refresh_token_reused). Re-authentication required.",
-              provider: :claude
-            )
-          end
-
-          error_description = body["error_description"] || body["message"] || response.body
-          raise AuthenticationError.new(
-            "Token exchange failed (HTTP #{response.code}): #{error_description}",
-            provider: :claude
-          )
-        end
+        classify_claude_token_failure(response, body) unless response.is_a?(Net::HTTPSuccess)
 
         body
+      rescue Timeout::Error => error
+        raise_claude_transport_error(error, timeout: true)
+      rescue IOError, SocketError, SystemCallError => error
+        raise_claude_transport_error(error)
+      end
+
+      CLAUDE_GRANT_ERRORS = {
+        "invalid_grant" => :invalid_refresh_token,
+        "refresh_token_reused" => :refresh_token_reused,
+        "refresh_token_revoked" => :refresh_token_revoked,
+        "refresh_token_expired" => :refresh_token_expired
+      }.freeze
+
+      def classify_claude_token_failure(response, body)
+        status = response.code.to_i
+        provider_code = body["error"] || body["code"]
+        grant_code = CLAUDE_GRANT_ERRORS[provider_code.to_s]
+        return raise_claude_grant_error(grant_code, status) if grant_code
+        return raise_claude_throttled(response, status) if status == 429
+        return raise_claude_service_failure(status) if status >= 500
+
+        raise AuthenticationError.new(
+          "Claude OAuth authority rejected credential renewal",
+          provider: :claude,
+          error_code: :provider_rejected,
+          context: {status: status}
+        )
+      end
+
+      def raise_claude_grant_error(code, status)
+        raise AuthenticationError.new(
+          "Claude refresh material is no longer usable; sign in again",
+          provider: :claude,
+          error_code: code,
+          context: {status: status}
+        )
+      end
+
+      def raise_claude_throttled(response, status)
+        retry_after = response["Retry-After"].to_s
+        retry_after = retry_after.to_i if retry_after.match?(/\A\d+\z/) && retry_after.to_i <= 3600
+        retry_after = nil unless retry_after.is_a?(Integer)
+        raise CredentialRefreshError.new(
+          "Claude credential renewal was throttled",
+          provider: :claude,
+          error_category: :rate_limited,
+          error_code: :throttled,
+          retryable: true,
+          retry_after: retry_after,
+          context: {status: status}
+        )
+      end
+
+      def raise_claude_service_failure(status)
+        raise CredentialRefreshError.new(
+          "Claude credential renewal service is unavailable",
+          provider: :claude,
+          error_category: :service_unavailable,
+          error_code: :provider_unavailable,
+          retryable: true,
+          context: {status: status}
+        )
+      end
+
+      def raise_claude_transport_error(error, timeout: false)
+        message = timeout ? "Claude credential renewal timed out" : "Claude credential renewal could not reach the provider"
+        code = timeout ? :timeout : :transport_failure
+        raise CredentialRefreshError.new(
+          message,
+          provider: :claude,
+          error_category: :transport,
+          error_code: code,
+          retryable: true,
+          context: {cause_class: error.class.name}
+        ), cause: error
+      end
+
+      def validate_claude_token_response!(body)
+        valid = body.is_a?(Hash) && non_blank?(body["access_token"]) && non_blank?(body["refresh_token"])
+        expires_in = body["expires_in"]
+        valid &&= expires_in.nil? || (expires_in.is_a?(Numeric) && expires_in.finite? && expires_in.positive?)
+        return if valid
+
+        raise CredentialRefreshError.new(
+          "Claude credential renewal returned a malformed result",
+          provider: :claude,
+          error_category: :malformed_response,
+          error_code: :malformed_token_response
+        )
+      end
+
+      def validate_claude_refresh_timeout!(timeout)
+        valid = timeout.is_a?(Numeric) && (!timeout.respond_to?(:finite?) || timeout.finite?)
+        return if valid && timeout.positive? && timeout <= 60
+
+        raise ArgumentError, "timeout must be greater than zero and at most 60 seconds"
       end
 
       # Extract a usable token and expiry from Claude credentials,

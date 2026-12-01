@@ -735,6 +735,9 @@ AgentHarness::ErrorTaxonomy.action_for(category)
 
 ## Authentication Management
 
+Claude OAuth renewal exposes safe retry/re-login classifications without raw
+provider responses; see [Claude OAuth credential renewal](docs/claude-oauth-renewal.md).
+
 AgentHarness can detect authentication failures and manage credentials for CLI agents.
 
 ### Auth Type
