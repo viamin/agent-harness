@@ -44,7 +44,7 @@ module AgentHarness
       PREFLIGHT_DIAGNOSTIC_CODES = %i[
         billing_unavailable cancelled connection_failed empty_response invalid_configuration invalid_credential
         invalid_request invalid_tool_arguments overloaded permission_denied rate_limited refusal server_error
-        service_unavailable timeout unclassified_provider_error unsupported_capability
+        context_length_exceeded service_unavailable timeout unclassified_provider_error unsupported_capability
       ].freeze
 
       class << self
