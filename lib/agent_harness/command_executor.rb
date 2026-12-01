@@ -1006,7 +1006,14 @@ module AgentHarness
     end
 
     def check_cancellation!(cancellation, wait_thr, cmd_array)
-      return unless cancellation&.call
+      return unless cancellation
+
+      cancelled = cancellation.call
+    rescue
+      terminate_process(wait_thr)
+      raise
+    else
+      return unless cancelled
 
       terminate_process(wait_thr)
       raise CancelledError, "Command cancelled: #{cmd_array.first}"

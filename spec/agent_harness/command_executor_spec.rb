@@ -171,6 +171,18 @@ RSpec.describe AgentHarness::CommandExecutor do
         expect(elapsed).to be < 3
       end
 
+      it "terminates the child before re-raising cancellation predicate errors" do
+        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        cancellation = -> { raise "cancellation source failed" }
+
+        expect {
+          executor.execute(["ruby", "-e", "sleep 10"], cancellation: cancellation)
+        }.to raise_error(RuntimeError, "cancellation source failed")
+
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        expect(elapsed).to be < 3
+      end
+
       it "enforces idle timeout during post-exit drain of descendant-held pipes" do
         stdin = instance_double(IO, close: nil, closed?: false)
         stdout_io = instance_double(IO, close: nil)
