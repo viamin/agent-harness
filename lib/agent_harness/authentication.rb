@@ -585,7 +585,7 @@ module AgentHarness
 
       def classify_claude_token_failure(response, body)
         status = response.code.to_i
-        provider_code = body["error"] || body["code"]
+        provider_code = body["error"] || body["code"] if body.is_a?(Hash)
         grant_code = CLAUDE_GRANT_ERRORS[provider_code.to_s]
         return raise_claude_grant_error(grant_code, status) if grant_code
         return raise_claude_throttled(response, status) if status == 429
@@ -648,11 +648,17 @@ module AgentHarness
       end
 
       def validate_claude_token_response!(body)
-        valid = body.is_a?(Hash) && non_blank?(body["access_token"]) && non_blank?(body["refresh_token"])
+        return raise_malformed_claude_token_response unless body.is_a?(Hash)
+
+        valid = non_blank?(body["access_token"]) && non_blank?(body["refresh_token"])
         expires_in = body["expires_in"]
         valid &&= expires_in.nil? || (expires_in.is_a?(Numeric) && expires_in.finite? && expires_in.positive?)
         return if valid
 
+        raise_malformed_claude_token_response
+      end
+
+      def raise_malformed_claude_token_response
         raise CredentialRefreshError.new(
           "Claude credential renewal returned a malformed result",
           provider: :claude,

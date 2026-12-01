@@ -1221,6 +1221,16 @@ RSpec.describe AgentHarness::Authentication do
         expect(File.binread(credentials_path)).to eq(original)
       end
 
+      it "classifies a service failure with a non-object body" do
+        stub_token_endpoint(status: 503, body: [])
+
+        expect { described_class.exchange_refresh_token(:claude) }
+          .to raise_error(AgentHarness::CredentialRefreshError) { |error|
+            expect(error.error_code).to eq(:provider_unavailable)
+            expect(error.context).to eq(status: 503)
+          }
+      end
+
       it "classifies transport timeouts and preserves canonical credentials" do
         original = File.binread(credentials_path)
         http = instance_double(Net::HTTP)
@@ -1252,6 +1262,16 @@ RSpec.describe AgentHarness::Authentication do
             expect(error.message).not_to include("provider-access-secret")
           }
         expect(File.binread(credentials_path)).to eq(original)
+      end
+
+      it "classifies a non-object successful result as malformed" do
+        stub_token_endpoint(status: 200, body: [])
+
+        expect { described_class.exchange_refresh_token(:claude) }
+          .to raise_error(AgentHarness::CredentialRefreshError) { |error|
+            expect(error.error_category).to eq(:malformed_response)
+            expect(error.error_code).to eq(:malformed_token_response)
+          }
       end
     end
 
