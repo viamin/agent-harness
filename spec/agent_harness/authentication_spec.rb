@@ -1246,6 +1246,8 @@ RSpec.describe AgentHarness::Authentication do
             expect(error.error_code).to eq(:timeout)
             expect(error.retryable).to be(true)
             expect(error.message).not_to include("token-bearing native detail", "some-refresh-token")
+            expect(error.cause).to be_nil
+            expect(error.full_message).not_to include("token-bearing native detail", "some-refresh-token")
           }
         expect(File.binread(credentials_path)).to eq(original)
       end

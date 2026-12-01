@@ -644,7 +644,7 @@ module AgentHarness
           error_code: code,
           retryable: true,
           context: {cause_class: error.class.name}
-        ), cause: error
+        ), cause: nil
       end
 
       def validate_claude_token_response!(body)
