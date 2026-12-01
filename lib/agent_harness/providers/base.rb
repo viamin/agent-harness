@@ -198,7 +198,7 @@ module AgentHarness
 
         response
       rescue ExtensionCompatibilityError, ConfigurationError, McpConfigurationError, McpUnsupportedError,
-        McpTransportUnsupportedError, UnsupportedInputTransportError
+        McpTransportUnsupportedError, UnsupportedInputTransportError, CancelledError
         raise
       rescue => e
         handle_error(e, prompt: prompt, options: options)

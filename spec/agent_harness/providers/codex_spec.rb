@@ -554,6 +554,14 @@ RSpec.describe AgentHarness::Providers::Codex do
           }
       end
 
+      it "preserves cooperative cancellation errors from the executor" do
+        cancellation_error = AgentHarness::CancelledError.new("Command cancelled: codex")
+        allow(mock_executor).to receive(:execute).and_raise(cancellation_error)
+
+        expect { provider.send_message(prompt: "Hello", cancellation: -> { true }) }
+          .to raise_error(cancellation_error)
+      end
+
       it "includes session flags when session is provided" do
         expect(mock_executor).to receive(:execute).with(
           ["codex", "exec", "--json", "--session", "session-123", "-"],
