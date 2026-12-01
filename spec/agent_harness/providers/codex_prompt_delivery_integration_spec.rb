@@ -84,8 +84,7 @@ RSpec.describe "Codex prompt delivery" do
   it "cancels a real child after stdin EOF and terminates the process" do
     allow(AgentHarness::Providers::Codex).to receive(:binary_name).and_return(@fake_codex)
     pid_file = File.join(File.dirname(@fake_codex), "pid")
-    started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    cancellation = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at >= 0.1 }
+    cancellation = -> { File.exist?(pid_file) }
 
     expect {
       executor.execute(

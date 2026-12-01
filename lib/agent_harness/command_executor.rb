@@ -24,6 +24,7 @@ module AgentHarness
   class CommandExecutor
     PREPARATION_LOCK_POLL_INTERVAL = 0.01
     PREPARATION_CLEANUP_GRACE_PERIOD = 5
+    CANCELLATION_POLL_INTERVAL = 0.1
     PREPARATION_LOCK_ROOT = File.join(Dir.tmpdir, "agent-harness-preparation-locks")
 
     # Result of a command execution
@@ -633,7 +634,8 @@ module AgentHarness
             on_stderr_chunk: on_stderr_chunk,
             on_heartbeat: on_heartbeat,
             heartbeat_interval: heartbeat_interval,
-            observer: observer
+            observer: observer,
+            cancellation: cancellation
           )
         end
 
@@ -724,7 +726,8 @@ module AgentHarness
               elapsed: now - start_time,
               idle_for: now - last_output_at,
               heartbeat_age: now - last_heartbeat_at,
-              heartbeat_requested: cancellation || on_heartbeat || observer_responds_to?(observer, :on_heartbeat)
+              heartbeat_requested: on_heartbeat || observer_responds_to?(observer, :on_heartbeat),
+              cancellation_requested: cancellation
             )
           )
 
@@ -790,7 +793,7 @@ module AgentHarness
     end
 
     def execute_buffered(stdin, stdout_io, stderr_io, wait_thr, stdin_data:, stdout:, stderr:, timeout:, idle_timeout:,
-      cmd_array:, on_stdout_chunk:, on_stderr_chunk:, on_heartbeat:, heartbeat_interval:, observer:)
+      cmd_array:, on_stdout_chunk:, on_stderr_chunk:, on_heartbeat:, heartbeat_interval:, observer:, cancellation:)
       validate_buffered_execution_support!(
         idle_timeout: idle_timeout,
         on_heartbeat: on_heartbeat,
@@ -817,14 +820,36 @@ module AgentHarness
         [stdout, stderr, wait_thr.value]
       end
 
+      return supervise_buffered_execution(result, wait_thr, cmd_array, timeout:, cancellation:) if cancellation
       return result.call unless timeout
 
-      Timeout.timeout(timeout) do
-        result.call
-      end
+      Timeout.timeout(timeout) { result.call }
     rescue Timeout::Error
       terminate_process(wait_thr)
       raise TimeoutError, "Command timed out after #{timeout} seconds: #{cmd_array.first}"
+    end
+
+    def supervise_buffered_execution(result, wait_thr, cmd_array, timeout:, cancellation:)
+      worker = Thread.new(&result)
+      started_at = monotonic_time
+
+      until worker.join(buffered_poll_interval(timeout, cancellation, started_at))
+        check_cancellation!(cancellation, wait_thr, cmd_array)
+        check_wall_timeout!(timeout, monotonic_time - started_at, wait_thr, cmd_array)
+      end
+
+      worker.value
+    rescue
+      terminate_process(wait_thr) if worker&.alive?
+      worker&.join
+      raise
+    end
+
+    def buffered_poll_interval(timeout, cancellation, started_at)
+      deadlines = []
+      deadlines << CANCELLATION_POLL_INTERVAL if cancellation
+      deadlines << [timeout - (monotonic_time - started_at), 0].max if timeout
+      deadlines.min
     end
 
     def write_stdin_buffered(stdin, stdin_data)
@@ -964,7 +989,8 @@ module AgentHarness
           elapsed: now - start_time,
           idle_for: now - last_output_at,
           heartbeat_age: now - last_heartbeat_at,
-          heartbeat_requested: cancellation || on_heartbeat || observer_responds_to?(observer, :on_heartbeat)
+          heartbeat_requested: on_heartbeat || observer_responds_to?(observer, :on_heartbeat),
+          cancellation_requested: cancellation
         )
         # Sleep briefly before re-checking, bounded by the next deadline
         sleep([wait_timeout || 0.1, 0.1].min)
@@ -1046,11 +1072,13 @@ module AgentHarness
       observer&.respond_to?(method_name)
     end
 
-    def select_timeout(timeout, idle_timeout, heartbeat_interval, elapsed:, idle_for:, heartbeat_age:, heartbeat_requested:)
+    def select_timeout(timeout, idle_timeout, heartbeat_interval, elapsed:, idle_for:, heartbeat_age:,
+      heartbeat_requested:, cancellation_requested:)
       timeouts = []
       timeouts << (timeout - elapsed) if timeout
       timeouts << (idle_timeout - idle_for) if idle_timeout
       timeouts << (heartbeat_interval - heartbeat_age) if heartbeat_requested && heartbeat_interval
+      timeouts << CANCELLATION_POLL_INTERVAL if cancellation_requested
 
       min_timeout = timeouts.min
       return nil unless min_timeout
