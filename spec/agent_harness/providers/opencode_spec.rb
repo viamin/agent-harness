@@ -634,6 +634,29 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
         expect(result.to_s).not_to include(secret)
       end
+
+      [
+        ["authentication failed", :authentication, :invalid_credential, false],
+        ["rate limit exceeded", :transient, :rate_limited, true],
+        ["quota exceeded", :billing, :billing_unavailable, false]
+      ].each do |error, category, code, retryable|
+        it "normalizes #{code} CLI failures into public diagnostics" do
+          allow(mock_executor).to receive(:execute).and_return(
+            AgentHarness::CommandExecutor::Result.new(
+              stdout: "", stderr: error, exit_code: 1, duration: 0.1
+            )
+          )
+
+          result = provider.smoke_test(timeout: 2, provider_runtime: {
+            model: "zai-coding-plan/glm-5.3", api_provider: "zai-coding-plan"
+          })
+
+          expect(result[:diagnostics]).to eq(
+            category: category, code: code, status: :failed, retryable: retryable,
+            operation: :cli_smoke, stage: :cli_execution, output_received: false
+          )
+        end
+      end
     end
 
     describe "#send_message" do

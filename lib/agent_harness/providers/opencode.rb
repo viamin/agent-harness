@@ -47,6 +47,11 @@ module AgentHarness
         context_length_exceeded provider_check_succeeded service_unavailable timeout unclassified_provider_error
         unsupported_capability unsupported_runtime
       ].freeze
+      SMOKE_DIAGNOSTIC_CATEGORIES = {
+        auth_expired: :authentication,
+        rate_limited: :transient,
+        quota_exceeded: :billing
+      }.freeze
       GLM_API_PROVIDERS = %w[zai zai-coding-plan zhipuai zhipuai-coding-plan].freeze
       GLM_API_KEY_ENV_VARS = %w[ZAI_API_KEY ZHIPU_API_KEY].freeze
       # Keep persisted diagnostics and derived reset timestamps within a useful troubleshooting window.
@@ -487,7 +492,7 @@ module AgentHarness
 
       def cli_smoke_diagnostics(result)
         success = result[:ok] == true
-        category = success ? :success : allowlisted_preflight_value(result[:error_category], PREFLIGHT_DIAGNOSTIC_CATEGORIES, :unknown)
+        category = success ? :success : smoke_diagnostic_category(result[:error_category])
         code = success ? :provider_check_succeeded : smoke_failure_code(result[:error_category])
         {
           category: category,
@@ -498,6 +503,12 @@ module AgentHarness
           stage: :cli_execution,
           output_received: !result[:output].to_s.empty?
         }
+      end
+
+      def smoke_diagnostic_category(category)
+        normalized = category.to_sym if category.is_a?(String) || category.is_a?(Symbol)
+        normalized = SMOKE_DIAGNOSTIC_CATEGORIES.fetch(normalized, normalized)
+        allowlisted_preflight_value(normalized, PREFLIGHT_DIAGNOSTIC_CATEGORIES, :unknown)
       end
 
       def smoke_failure_code(category)
