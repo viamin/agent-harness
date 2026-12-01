@@ -203,7 +203,11 @@ module AgentHarness
           error = nil
 
           if parsed["is_error"]
-            error = classify_error_message(output || "Unknown Claude CLI error")
+            error = if subscription_usage_limit?(parsed)
+              "Rate limit exceeded"
+            else
+              classify_error_message(output || "Unknown Claude CLI error")
+            end
           end
 
           tokens = extract_tokens(parsed)
@@ -234,6 +238,10 @@ module AgentHarness
           "credentials expired",
           "session expired"
         ].freeze
+
+        def subscription_usage_limit?(parsed)
+          parsed["api_error"] == "usage_limit_reached" && parsed["api_error_status"] == 429
+        end
 
         def classify_error_message(message)
           msg_lower = message.downcase
@@ -276,6 +284,9 @@ module AgentHarness
           meta[:session_id] = parsed["session_id"] if parsed.key?("session_id")
           meta[:stop_reason] = parsed["stop_reason"] if parsed.key?("stop_reason")
           meta[:terminal_reason] = parsed["terminal_reason"] if parsed.key?("terminal_reason")
+          meta[:api_error_status] = parsed["api_error_status"] if parsed.key?("api_error_status")
+          meta[:api_error_origin] = parsed["api_error_origin"] if parsed.key?("api_error_origin")
+          meta[:api_error] = parsed["api_error"] if parsed.key?("api_error")
           meta[:num_turns] = parsed["num_turns"] if parsed.key?("num_turns")
           meta[:duration_ms] = parsed["duration_ms"] if parsed.key?("duration_ms")
           meta[:duration_api_ms] = parsed["duration_api_ms"] if parsed.key?("duration_api_ms")
@@ -703,7 +714,11 @@ module AgentHarness
         end
 
         if envelope_error
-          error ||= classify_error_message(envelope_message || "Unknown Claude CLI error")
+          error = if subscription_usage_limit?(parsed)
+            "Rate limit exceeded"
+          else
+            error || classify_error_message(envelope_message || "Unknown Claude CLI error")
+          end
           # Prefer the envelope's own message for auth detection to avoid
           # false positives from assistant text that mentions "authentication".
           auth_source = envelope_message
@@ -826,6 +841,10 @@ module AgentHarness
 
       def classify_error_message(message)
         self.class.send(:classify_error_message, message)
+      end
+
+      def subscription_usage_limit?(parsed)
+        self.class.send(:subscription_usage_limit?, parsed)
       end
 
       def authentication_failure_message?(message)
