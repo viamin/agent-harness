@@ -15,7 +15,8 @@ the error message or context.
 | `CredentialRefreshError` | `transport` | `timeout`, `transport_failure` | `true` | Defer with a bounded retry |
 | `CredentialRefreshError` | `rate_limited` | `throttled` | `true` | Defer; honor `retry_after` when present |
 | `CredentialRefreshError` | `service_unavailable` | `provider_unavailable` | `true` | Defer with a bounded retry |
-| `AuthenticationError` | `authentication` | `invalid_refresh_token`, `refresh_token_reused`, `refresh_token_revoked`, `refresh_token_expired`, `provider_rejected`, `missing_refresh_token` | `false` | Select newer credentials or sign in again |
+| `CredentialRefreshError` | `credential_refresh` | `provider_rejected` | `false` | Preserve credentials and report the rejection |
+| `AuthenticationError` | `authentication` | `invalid_refresh_token`, `refresh_token_reused`, `refresh_token_revoked`, `refresh_token_expired`, `missing_refresh_token` | `false` | Select newer credentials or sign in again |
 | `UnsupportedAuthFlowError` | `unsupported` | `unsupported_capability` | `false` | Do not retry this capability |
 | `CredentialRefreshError` | `malformed_response` | `malformed_token_response` | `false` | Preserve credentials and report incompatibility |
 

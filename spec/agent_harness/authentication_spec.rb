@@ -1190,6 +1190,39 @@ RSpec.describe AgentHarness::Authentication do
           }
       end
 
+      it "preserves credentials for an ambiguous provider rejection" do
+        original = File.binread(credentials_path)
+        stub_token_endpoint(status: 400, body: {
+          "error" => "invalid_client",
+          "error_description" => "provider configuration detail"
+        })
+
+        expect { described_class.exchange_refresh_token(:claude) }
+          .to raise_error(AgentHarness::CredentialRefreshError) { |error|
+            expect(error.error_category).to eq(:credential_refresh)
+            expect(error.error_code).to eq(:provider_rejected)
+            expect(error.retryable).to be(false)
+            expect(error.context).to eq(status: 400)
+            expect(error.message).not_to include("provider configuration detail", "some-refresh-token")
+          }
+        expect(File.binread(credentials_path)).to eq(original)
+      end
+
+      it "classifies an HTTP request timeout as retryable" do
+        original = File.binread(credentials_path)
+        stub_token_endpoint(status: 408, body: {"message" => "provider timeout detail"})
+
+        expect { described_class.exchange_refresh_token(:claude) }
+          .to raise_error(AgentHarness::CredentialRefreshError) { |error|
+            expect(error.error_category).to eq(:transport)
+            expect(error.error_code).to eq(:timeout)
+            expect(error.retryable).to be(true)
+            expect(error.context).to eq(status: 408)
+            expect(error.message).not_to include("provider timeout detail", "some-refresh-token")
+          }
+        expect(File.binread(credentials_path)).to eq(original)
+      end
+
       it "classifies throttling with safe retry metadata" do
         stub_token_endpoint(
           status: 429,

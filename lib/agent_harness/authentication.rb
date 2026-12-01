@@ -589,11 +589,13 @@ module AgentHarness
         grant_code = CLAUDE_GRANT_ERRORS[provider_code.to_s]
         return raise_claude_grant_error(grant_code, status) if grant_code
         return raise_claude_throttled(response, status) if status == 429
+        return raise_claude_request_timeout(status) if status == 408
         return raise_claude_service_failure(status) if status >= 500
 
-        raise AuthenticationError.new(
+        raise CredentialRefreshError.new(
           "Claude OAuth authority rejected credential renewal",
           provider: :claude,
+          error_category: :credential_refresh,
           error_code: :provider_rejected,
           context: {status: status}
         )
@@ -629,6 +631,17 @@ module AgentHarness
           provider: :claude,
           error_category: :service_unavailable,
           error_code: :provider_unavailable,
+          retryable: true,
+          context: {status: status}
+        )
+      end
+
+      def raise_claude_request_timeout(status)
+        raise CredentialRefreshError.new(
+          "Claude credential renewal timed out",
+          provider: :claude,
+          error_category: :transport,
+          error_code: :timeout,
           retryable: true,
           context: {status: status}
         )
