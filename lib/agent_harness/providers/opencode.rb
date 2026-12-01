@@ -46,6 +46,8 @@ module AgentHarness
         invalid_request invalid_tool_arguments overloaded permission_denied rate_limited refusal server_error
         context_length_exceeded service_unavailable timeout unclassified_provider_error unsupported_capability
       ].freeze
+      # Keep persisted diagnostics and derived reset timestamps within a useful troubleshooting window.
+      MAX_PREFLIGHT_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60
 
       class << self
         def provider_name
@@ -397,7 +399,9 @@ module AgentHarness
         diagnostics[:http_status] = error[:http_status] if error[:http_status].is_a?(Integer) && error[:http_status].between?(100, 599)
         diagnostics[:retryable] = error[:retryable] if [true, false].include?(error[:retryable])
         retry_after = Float(error[:retry_after_seconds], exception: false)
-        diagnostics[:retry_after_seconds] = retry_after if retry_after&.finite? && retry_after >= 0
+        if retry_after&.finite? && retry_after.between?(0, MAX_PREFLIGHT_RETRY_AFTER_SECONDS)
+          diagnostics[:retry_after_seconds] = retry_after
+        end
         diagnostics[:stage] = :provider_request
         diagnostics
       end

@@ -355,6 +355,21 @@ RSpec.describe AgentHarness::Providers::Opencode do
         expect(result[:reset_at]).to be_within(0.1).of(Time.httpdate(reset_at.httpdate))
       end
 
+      it "omits an oversized finite Retry-After header and derived reset time" do
+        adapter = AgentHarness::Api::RubyLlmChatAdapter.new
+        live_transport = AgentHarness::Api::ChatTransport.new(adapter: adapter)
+        live_provider = described_class.new(executor: mock_executor, preflight_transport: live_transport)
+        response = Faraday::Response.new(status: 429, response_headers: {"Retry-After" => "1e308"})
+        allow(adapter).to receive(:call).and_raise(
+          RubyLLM::RateLimitError.new("rate limited", response: response)
+        )
+
+        result = live_provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
+
+        expect(result[:diagnostics]).not_to have_key(:retry_after_seconds)
+        expect(result).not_to have_key(:reset_at)
+      end
+
       it "keeps successful agent text mentioning a limit healthy" do
         allow(transport).to receive(:call).and_return(
           status: :succeeded,
