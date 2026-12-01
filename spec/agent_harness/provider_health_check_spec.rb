@@ -502,7 +502,9 @@ RSpec.describe AgentHarness::ProviderHealthCheck do
               healthy: false,
               reason: "API base URL is unreachable",
               error_category: :transient,
-              reset_at: Time.utc(2026, 11, 1)
+              reset_at: Time.utc(2026, 11, 1),
+              diagnostics: {category: :transient, code: :service_unavailable, http_status: 503,
+                            retryable: true, stage: :provider_request}
             }
           end
 
@@ -527,6 +529,10 @@ RSpec.describe AgentHarness::ProviderHealthCheck do
         expect(result[:error_category]).to eq(:transient)
         expect(result[:check]).to eq(:preflight)
         expect(result[:reset_at]).to eq(Time.utc(2026, 11, 1))
+        expect(result[:diagnostics]).to eq(
+          category: :transient, code: :service_unavailable, http_status: 503,
+          retryable: true, stage: :provider_request
+        )
       end
     end
 
