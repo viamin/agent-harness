@@ -39,13 +39,16 @@ module AgentHarness
         .freeze
       PREFLIGHT_DIAGNOSTIC_CATEGORIES = %i[
         authentication authorization billing cancelled configuration context_length invalid_request
-        invalid_response transient unknown unsupported
+        invalid_response skipped success timeout transient unknown unsupported
       ].freeze
       PREFLIGHT_DIAGNOSTIC_CODES = %i[
         billing_unavailable cancelled connection_failed empty_response invalid_configuration invalid_credential
         invalid_request invalid_tool_arguments overloaded permission_denied rate_limited refusal server_error
-        context_length_exceeded service_unavailable timeout unclassified_provider_error unsupported_capability
+        context_length_exceeded provider_check_succeeded service_unavailable timeout unclassified_provider_error
+        unsupported_capability unsupported_runtime
       ].freeze
+      GLM_API_PROVIDERS = %w[zai zai-coding-plan zhipuai zhipuai-coding-plan].freeze
+      GLM_API_KEY_ENV_VARS = %w[ZAI_API_KEY ZHIPU_API_KEY].freeze
       # Keep persisted diagnostics and derived reset timestamps within a useful troubleshooting window.
       MAX_PREFLIGHT_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60
 
@@ -263,29 +266,41 @@ module AgentHarness
         }
       end
 
-      # OpenCode can silently retry MiniMax subscription limits until the CLI
-      # smoke timeout. Probe the same direct upstream once so callers receive a
+      # OpenCode can silently retry provider failures until the CLI smoke
+      # timeout. Probe the effective direct upstream once so callers receive a
       # structured provider state without parsing CLI output.
       def preflight_check(env:, timeout: 10, provider_runtime: nil)
         runtime = ProviderRuntime.wrap(provider_runtime)
-        return {healthy: true} unless minimax_preflight?(runtime)
+        return skipped_preflight unless provider_preflight?(runtime)
 
-        result = @preflight_transport.call(minimax_preflight_request(runtime, env, timeout))
-        return {healthy: true} if result[:status] == :succeeded
+        result = @preflight_transport.call(preflight_request(runtime, env, timeout))
+        return successful_preflight if result[:status] == :succeeded
 
-        minimax_preflight_failure(result[:error])
+        preflight_failure(runtime, result[:error])
       rescue ArgumentError => e
         {
           healthy: false,
+          preflight: :performed,
           reason: e.message,
           error_category: :configuration,
           diagnostics: {
             category: :configuration,
             code: :invalid_configuration,
+            status: :failed,
             retryable: false,
+            operation: :chat,
             stage: :request_validation
           }
         }
+      end
+
+      def smoke_test(timeout: nil, provider_runtime: nil)
+        result = super
+        result.merge(
+          message: safe_smoke_message(result),
+          output: nil,
+          diagnostics: cli_smoke_diagnostics(result)
+        )
       end
 
       protected
@@ -339,17 +354,31 @@ module AgentHarness
         runtime && runtime.api_provider.to_s.casecmp?("minimax")
       end
 
-      def minimax_preflight_request(runtime, env, timeout)
+      def glm_preflight?(runtime)
+        runtime && GLM_API_PROVIDERS.any? { |provider| runtime.api_provider.to_s.casecmp?(provider) }
+      end
+
+      def provider_preflight?(runtime)
+        minimax_preflight?(runtime) || glm_preflight?(runtime)
+      end
+
+      def preflight_request(runtime, env, timeout)
         {
-          request_id: "opencode-minimax-preflight",
+          request_id: "opencode-provider-preflight",
           operation: :chat,
-          candidates: [minimax_candidate(runtime, env)],
+          candidates: [preflight_candidate(runtime, env)],
           messages: [{role: :user, content: [{type: :text, text: "Reply with exactly OK."}]}],
           tools: [],
           max_output_tokens: 8,
           timeout: {read_seconds: timeout},
           retry: {max_attempts: 1}
         }
+      end
+
+      def preflight_candidate(runtime, env)
+        return minimax_candidate(runtime, env) if minimax_preflight?(runtime)
+
+        glm_candidate(runtime, env)
       end
 
       def minimax_candidate(runtime, env)
@@ -366,22 +395,71 @@ module AgentHarness
         }
       end
 
-      def minimax_preflight_failure(error)
-        return minimax_rate_limit_failure(error) if error&.dig(:code)&.to_sym == :rate_limited
+      def glm_candidate(runtime, env)
+        endpoint = runtime.chat_base_url || runtime.base_url
+        model = runtime.chat_model || runtime.model
+        api_key = runtime.chat_api_key || GLM_API_KEY_ENV_VARS.filter_map { |name| env[name] }.find { |value| !value.empty? }
+        raise ArgumentError, "GLM preflight requires an API endpoint" if endpoint.to_s.empty?
+        raise ArgumentError, "GLM preflight requires a model" if model.to_s.empty?
+        raise ArgumentError, "GLM preflight requires an API credential" if api_key.to_s.empty?
 
-        diagnostics = minimax_preflight_diagnostics(error)
+        {
+          provider: :openai, protocol: :chat_completions, authentication_mode: :api_key,
+          model: api_model(runtime.api_provider, model), endpoint: endpoint, credentials: {api_key: api_key}
+        }
+      end
+
+      def api_model(provider_name, model)
+        model.sub(/\A#{Regexp.escape(provider_name.to_s)}\//i, "")
+      end
+
+      def skipped_preflight
+        {
+          healthy: true,
+          preflight: :skipped,
+          diagnostics: {category: :skipped, code: :unsupported_runtime, status: :skipped,
+                        retryable: false, operation: :chat, stage: :provider_selection}
+        }
+      end
+
+      def successful_preflight
+        {
+          healthy: true,
+          preflight: :performed,
+          diagnostics: {category: :success, code: :provider_check_succeeded, status: :succeeded,
+                        retryable: false, operation: :chat, stage: :provider_request}
+        }
+      end
+
+      def preflight_failure(runtime, error)
+        return minimax_rate_limit_failure(error) if minimax_preflight?(runtime) && error&.dig(:code)&.to_sym == :rate_limited
+
+        diagnostics = preflight_diagnostics(error)
+        limit_type = preflight_limit_type(runtime, diagnostics)
+        diagnostics[:limit_type] = limit_type if limit_type
         {
           healthy: false,
-          reason: "MiniMax preflight request failed",
+          preflight: :performed,
+          reason: "#{preflight_provider_name(runtime)} preflight request failed",
           error_category: diagnostics[:category],
           diagnostics: diagnostics
         }
       end
 
+      def preflight_provider_name(runtime)
+        minimax_preflight?(runtime) ? "MiniMax" : "GLM"
+      end
+
+      def preflight_limit_type(runtime, diagnostics)
+        return :subscription if runtime.api_provider.to_s.match?(/coding-plan\z/i) && diagnostics[:code] == :rate_limited
+        :metered_credits if diagnostics[:category] == :billing && diagnostics[:code] == :billing_unavailable
+      end
+
       def minimax_rate_limit_failure(error)
-        diagnostics = minimax_preflight_diagnostics(error)
+        diagnostics = preflight_diagnostics(error)
         result = {
           healthy: false,
+          preflight: :performed,
           reason: "MiniMax Token Plan rate limit reached",
           error_category: :rate_limited,
           diagnostics: diagnostics
@@ -391,19 +469,57 @@ module AgentHarness
         result
       end
 
-      def minimax_preflight_diagnostics(error)
+      def preflight_diagnostics(error)
         error ||= {}
         category = allowlisted_preflight_value(error[:category], PREFLIGHT_DIAGNOSTIC_CATEGORIES, :unknown)
         code = allowlisted_preflight_value(error[:code], PREFLIGHT_DIAGNOSTIC_CODES, :unclassified_provider_error)
-        diagnostics = {category: category, code: code}
+        diagnostics = {category: category, code: code, status: :failed}
         diagnostics[:http_status] = error[:http_status] if error[:http_status].is_a?(Integer) && error[:http_status].between?(100, 599)
         diagnostics[:retryable] = error[:retryable] if [true, false].include?(error[:retryable])
         retry_after = Float(error[:retry_after_seconds], exception: false)
         if retry_after&.finite? && retry_after.between?(0, MAX_PREFLIGHT_RETRY_AFTER_SECONDS)
           diagnostics[:retry_after_seconds] = retry_after
         end
+        diagnostics[:operation] = :chat
         diagnostics[:stage] = :provider_request
         diagnostics
+      end
+
+      def cli_smoke_diagnostics(result)
+        success = result[:ok] == true
+        category = success ? :success : allowlisted_preflight_value(result[:error_category], PREFLIGHT_DIAGNOSTIC_CATEGORIES, :unknown)
+        code = success ? :provider_check_succeeded : smoke_failure_code(result[:error_category])
+        {
+          category: category,
+          code: code,
+          status: success ? :succeeded : :failed,
+          retryable: !success && %i[timeout transient rate_limited].include?(result[:error_category]&.to_sym),
+          operation: :cli_smoke,
+          stage: :cli_execution,
+          output_received: !result[:output].to_s.empty?
+        }
+      end
+
+      def smoke_failure_code(category)
+        {
+          timeout: :timeout,
+          auth_expired: :invalid_credential,
+          authentication: :invalid_credential,
+          rate_limited: :rate_limited,
+          quota_exceeded: :billing_unavailable
+        }.fetch(category&.to_sym, :unclassified_provider_error)
+      end
+
+      def safe_smoke_message(result)
+        return "OpenCode CLI smoke succeeded" if result[:ok]
+
+        {
+          timeout: "OpenCode CLI smoke timed out",
+          auth_expired: "OpenCode CLI smoke authentication failed",
+          authentication: "OpenCode CLI smoke authentication failed",
+          rate_limited: "OpenCode CLI smoke was rate limited",
+          quota_exceeded: "OpenCode CLI smoke quota was exhausted"
+        }.fetch(result[:error_category]&.to_sym, "OpenCode CLI smoke failed")
       end
 
       def allowlisted_preflight_value(value, allowed, fallback)
