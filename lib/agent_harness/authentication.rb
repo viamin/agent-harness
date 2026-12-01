@@ -3,6 +3,7 @@
 require "json"
 require "fileutils"
 require "net/http"
+require "openssl"
 require "tempfile"
 require "time"
 require "uri"
@@ -572,7 +573,7 @@ module AgentHarness
         body
       rescue Timeout::Error => error
         raise_claude_transport_error(error, timeout: true)
-      rescue IOError, SocketError, SystemCallError => error
+      rescue IOError, SocketError, SystemCallError, OpenSSL::SSL::SSLError => error
         raise_claude_transport_error(error)
       end
 

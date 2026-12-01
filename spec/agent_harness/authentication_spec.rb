@@ -1285,6 +1285,29 @@ RSpec.describe AgentHarness::Authentication do
         expect(File.binread(credentials_path)).to eq(original)
       end
 
+      it "classifies TLS failures without exposing native details" do
+        original = File.binread(credentials_path)
+        http = instance_double(Net::HTTP)
+        allow(Net::HTTP).to receive(:new).and_return(http)
+        allow(http).to receive(:use_ssl=)
+        allow(http).to receive(:open_timeout=)
+        allow(http).to receive(:read_timeout=)
+        allow(http).to receive(:request)
+          .and_raise(OpenSSL::SSL::SSLError, "certificate detail with some-refresh-token")
+
+        expect { described_class.exchange_refresh_token(:claude) }
+          .to raise_error(AgentHarness::CredentialRefreshError) { |error|
+            expect(error.error_category).to eq(:transport)
+            expect(error.error_code).to eq(:transport_failure)
+            expect(error.retryable).to be(true)
+            expect(error.context).to eq(cause_class: "OpenSSL::SSL::SSLError")
+            expect(error.message).not_to include("certificate detail", "some-refresh-token")
+            expect(error.cause).to be_nil
+            expect(error.full_message).not_to include("certificate detail", "some-refresh-token")
+          }
+        expect(File.binread(credentials_path)).to eq(original)
+      end
+
       it "rejects malformed successful results before changing credentials" do
         original = File.binread(credentials_path)
         stub_token_endpoint(status: 200, body: {"access_token" => "provider-access-secret"})
