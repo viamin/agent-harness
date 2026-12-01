@@ -57,6 +57,84 @@ RSpec.describe AgentHarness::Providers::Anthropic do
       expect(parsed[:error]).to eq("Rate limit exceeded")
     end
 
+    it "classifies structured subscription usage exhaustion independent of wording" do
+      envelope = JSON.generate({
+        "type" => "result",
+        "subtype" => "success",
+        "is_error" => true,
+        "terminal_reason" => "api_error",
+        "api_error_status" => 429,
+        "api_error_origin" => "first_party",
+        "api_error" => "usage_limit_reached",
+        "result" => "You've hit your 5-hour limit · resets 7:40am (UTC)"
+      })
+
+      parsed = described_class.parse_cli_json_envelope(envelope)
+
+      expect(parsed[:error]).to eq("Rate limit exceeded")
+      expect(parsed[:output]).to include("resets 7:40am (UTC)")
+      expect(described_class.new.parse_rate_limit_reset(parsed[:output])).to have_attributes(hour: 7, min: 40)
+      expect(parsed[:metadata]).to include(
+        terminal_reason: "api_error",
+        api_error_status: 429,
+        api_error_origin: "first_party",
+        api_error: "usage_limit_reached"
+      )
+    end
+
+    it "classifies structured subscription usage exhaustion with missing human wording" do
+      envelope = JSON.generate({
+        "is_error" => true,
+        "api_error_status" => 429,
+        "api_error" => "usage_limit_reached",
+        "result" => nil
+      })
+
+      expect(described_class.parse_cli_json_envelope(envelope)[:error]).to eq("Rate limit exceeded")
+    end
+
+    it "does not classify successful usage-limit text as an error" do
+      envelope = JSON.generate({
+        "is_error" => false,
+        "result" => "Your usage limit resets tomorrow"
+      })
+
+      expect(described_class.parse_cli_json_envelope(envelope)[:error]).to be_nil
+    end
+
+    it "keeps metered-credit exhaustion distinct from subscription usage exhaustion" do
+      envelope = JSON.generate({
+        "is_error" => true,
+        "api_error_status" => 429,
+        "api_error" => "credit_balance_exhausted",
+        "result" => "Your credit balance is too low"
+      })
+
+      expect(described_class.parse_cli_json_envelope(envelope)[:error]).to eq("Your credit balance is too low")
+    end
+
+    it "keeps authentication failures distinct from subscription usage exhaustion" do
+      envelope = JSON.generate({
+        "is_error" => true,
+        "api_error_status" => 401,
+        "api_error" => "authentication_error",
+        "result" => "OAuth token expired"
+      })
+
+      expect(described_class.parse_cli_json_envelope(envelope)[:error]).to eq("Authentication error")
+    end
+
+    it "does not classify unrelated API failures as subscription usage exhaustion" do
+      envelope = JSON.generate({
+        "is_error" => true,
+        "api_error_status" => 429,
+        "api_error" => "overloaded_error",
+        "result" => "The service is overloaded"
+      })
+
+      expect(described_class.parse_cli_json_envelope(envelope)[:error]).to eq("The service is overloaded")
+    end
+
     it "returns nil for non-JSON input" do
       expect(described_class.parse_cli_json_envelope("not json")).to be_nil
     end
@@ -1105,6 +1183,36 @@ RSpec.describe AgentHarness::Providers::Anthropic do
       end
 
       context "with is_error envelope" do
+        it "surfaces structured subscription usage exhaustion as a rate limit" do
+          json_output = JSON.generate({
+            "type" => "result",
+            "subtype" => "success",
+            "is_error" => true,
+            "terminal_reason" => "api_error",
+            "api_error_status" => 429,
+            "api_error" => "usage_limit_reached",
+            "result" => "Quota unavailable · resets 7:40am (UTC)"
+          })
+
+          allow(mock_executor).to receive(:execute).and_return(
+            AgentHarness::CommandExecutor::Result.new(
+              stdout: json_output,
+              stderr: "",
+              exit_code: 0,
+              duration: 1.0
+            )
+          )
+
+          response = provider.send_message(prompt: "Hello")
+
+          expect(response.error).to eq("Rate limit exceeded")
+          expect(response.output).to include("resets 7:40am (UTC)")
+          expect(response.metadata).to include(
+            api_error_status: 429,
+            api_error: "usage_limit_reached"
+          )
+        end
+
         it "surfaces is_error as a provider error" do
           json_output = JSON.generate({
             "type" => "result",
