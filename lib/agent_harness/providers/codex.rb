@@ -200,7 +200,8 @@ module AgentHarness
             /insufficient (?:credits?|funds|quota)/i,
             /(?:credits?|billing quota).*(?:exhausted|depleted|used up)/i,
             /billing.*(?:inactive|required|unavailable)/i,
-            /payment required/i
+            /payment required/i,
+            /quota.*exceeded/i
           ]
         },
         {

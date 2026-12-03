@@ -5318,6 +5318,7 @@ RSpec.describe AgentHarness::Providers::Codex do
           :billing, :subscription_usage_limit, false
         ],
         "metered credit exhaustion" => ["Your account has insufficient credits", :billing, :billing_unavailable, false],
+        "metered quota exhaustion" => ["Quota exceeded for this account", :billing, :billing_unavailable, false],
         "rate limiting" => ["HTTP 429 Too Many Requests", :transient, :rate_limited, true],
         "transport timeout" => ["request timed out", :transient, :timeout, true],
         "upstream failure" => ["HTTP 503 service unavailable", :transient, :service_unavailable, true]
