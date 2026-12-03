@@ -529,6 +529,25 @@ RSpec.describe AgentHarness::Providers::Codex do
         )
       end
 
+      it "exposes bounded failure metadata for unsuccessful text responses" do
+        failure_result = AgentHarness::CommandExecutor::Result.new(
+          stdout: "",
+          stderr: "Error: HTTP 429 Too Many Requests; authorization: Bearer secret",
+          exit_code: 1,
+          duration: 1.0
+        )
+        allow(mock_executor).to receive(:execute).and_return(failure_result)
+
+        response = provider.send_message(prompt: "Hello", mode: :text, text_transport: :cli)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :transient,
+          code: :rate_limited,
+          retryable: true
+        )
+        expect(response.metadata.to_s).not_to include("Bearer secret")
+      end
+
       it "builds command with exec subcommand, --json flag, and stdin sentinel" do
         expect(mock_executor).to receive(:execute).with(
           ["codex", "exec", "--json", "-"],
@@ -5281,6 +5300,81 @@ RSpec.describe AgentHarness::Providers::Codex do
           expect(summary[:total_output_tokens]).to eq(25)
           expect(summary[:total_tokens]).to eq(75)
         end
+      end
+    end
+
+    describe "#parse_container_output failure metadata" do
+      subject(:provider) { described_class.new }
+
+      cases = {
+        "rejected credentials" => ["Error: incorrect API key", :authentication, :invalid_credential, false],
+        "invalid configuration" => ["Error loading configuration: invalid value", :configuration, :invalid_configuration, false],
+        "model policy rejection" => [
+          "The 'gpt-test' model is not supported when using Codex with a ChatGPT account",
+          :configuration, :model_not_allowed, false
+        ],
+        "subscription usage exhaustion" => [
+          "You have reached your ChatGPT usage limit. Try again later.",
+          :billing, :subscription_usage_limit, false
+        ],
+        "metered credit exhaustion" => ["Your account has insufficient credits", :billing, :billing_unavailable, false],
+        "metered quota exhaustion" => ["Quota exceeded for this account", :billing, :billing_unavailable, false],
+        "rate limiting" => ["HTTP 429 Too Many Requests", :transient, :rate_limited, true],
+        "transport timeout" => ["request timed out", :transient, :timeout, true],
+        "upstream failure" => ["HTTP 503 service unavailable", :transient, :service_unavailable, true]
+      }
+
+      cases.each do |description, (stderr, category, code, retryable)|
+        it "classifies #{description}" do
+          response = provider.parse_container_output(stdout: "", stderr: stderr, exit_code: 1)
+
+          expect(response.metadata[:failure]).to eq(category: category, code: code, retryable: retryable)
+          expect(response.exit_code).to eq(1)
+        end
+      end
+
+      it "preserves an unknown process exit without inferring OOM" do
+        response = provider.parse_container_output(stdout: "", stderr: "Killed", exit_code: 137)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :unknown,
+          code: :unclassified_provider_error,
+          retryable: nil
+        )
+        expect(response.exit_code).to eq(137)
+      end
+
+      it "omits failure metadata for success" do
+        response = provider.parse_container_output(stdout: '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}')
+
+        expect(response).to be_success
+        expect(response.metadata).not_to have_key(:failure)
+      end
+
+      it "does not classify misleading assistant tool output" do
+        stdout = JSON.generate(
+          type: "item.completed",
+          item: {type: "agent_message", text: "Tool reported: HTTP 401, 429, and insufficient credits"}
+        )
+        response = provider.parse_container_output(stdout: stdout, exit_code: 1)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :unknown,
+          code: :unclassified_provider_error,
+          retryable: nil
+        )
+      end
+
+      it "classifies an explicit stdout error envelope without retaining its body" do
+        stdout = JSON.generate(type: "error", error: "invalid API key sk-secret")
+        response = provider.parse_container_output(stdout: stdout, exit_code: 1)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :authentication,
+          code: :invalid_credential,
+          retryable: false
+        )
+        expect(response.metadata.to_s).not_to include("sk-secret")
       end
     end
 
