@@ -573,7 +573,8 @@ module AgentHarness
         body
       rescue Timeout::Error => error
         raise_claude_transport_error(error, timeout: true)
-      rescue IOError, SocketError, SystemCallError, OpenSSL::SSL::SSLError => error
+      rescue IOError, SocketError, SystemCallError, OpenSSL::SSL::SSLError,
+        Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError => error
         raise_claude_transport_error(error)
       end
 
