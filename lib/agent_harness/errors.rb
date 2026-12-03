@@ -32,6 +32,21 @@ module AgentHarness
 
   class ProviderUnavailableError < ProviderError; end
 
+  # Safe, structured failure from a public credential-renewal operation.
+  class CredentialRefreshError < Error
+    attr_reader :provider, :error_category, :error_code, :retryable, :retry_after
+
+    def initialize(message = nil, provider: nil, error_category: :credential_refresh,
+      error_code: :refresh_failed, retryable: false, retry_after: nil, **kwargs)
+      @provider = provider
+      @error_category = error_category
+      @error_code = error_code
+      @retryable = retryable
+      @retry_after = retry_after
+      super(message, **kwargs)
+    end
+  end
+
   # Execution errors
   class TimeoutError < Error; end
 
@@ -68,12 +83,14 @@ module AgentHarness
 
   # Authentication errors
   class AuthenticationError < Error
-    attr_reader :provider, :error_category, :error_code
+    attr_reader :provider, :error_category, :error_code, :retryable
 
-    def initialize(message = nil, provider: nil, error_category: :authentication, error_code: :invalid_credential, **kwargs)
+    def initialize(message = nil, provider: nil, error_category: :authentication,
+      error_code: :invalid_credential, retryable: false, **kwargs)
       @provider = provider
       @error_category = error_category
       @error_code = error_code
+      @retryable = retryable
       super(message, **kwargs)
     end
   end
@@ -98,7 +115,11 @@ module AgentHarness
   class AuthMismatchError < AuthenticationError; end
 
   # Raised when a provider does not support the requested authentication flow.
-  class UnsupportedAuthFlowError < Error; end
+  class UnsupportedAuthFlowError < CredentialRefreshError
+    def initialize(message = nil, **kwargs)
+      super(message, error_category: :unsupported, error_code: :unsupported_capability, **kwargs)
+    end
+  end
 
   # Configuration errors
   class ConfigurationError < Error; end
