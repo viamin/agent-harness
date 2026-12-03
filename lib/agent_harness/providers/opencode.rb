@@ -266,7 +266,7 @@ module AgentHarness
 
       def execution_semantics
         {
-          prompt_delivery: :arg,
+          prompt_delivery: :stdin,
           output_format: :text,
           sandbox_aware: false,
           uses_subcommand: true,
@@ -316,7 +316,7 @@ module AgentHarness
 
       protected
 
-      def build_command(prompt, options)
+      def build_command(_prompt, options)
         cmd = [self.class.installation_contract[:binary_name], "run"]
 
         runtime = options[:provider_runtime]
@@ -331,8 +331,11 @@ module AgentHarness
           cmd += ["--agent", options.fetch(:opencode_text_agent), "--title", "Agent Harness text request"]
         end
 
-        cmd += ["--", prompt]
         cmd
+      end
+
+      def prompt_stdin_data(prompt, _options)
+        prompt
       end
 
       def build_env(options)
