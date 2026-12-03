@@ -1308,27 +1308,29 @@ RSpec.describe AgentHarness::Authentication do
         expect(File.binread(credentials_path)).to eq(original)
       end
 
-      it "classifies malformed HTTP framing without exposing native details" do
-        original = File.binread(credentials_path)
-        http = instance_double(Net::HTTP)
-        allow(Net::HTTP).to receive(:new).and_return(http)
-        allow(http).to receive(:use_ssl=)
-        allow(http).to receive(:open_timeout=)
-        allow(http).to receive(:read_timeout=)
-        allow(http).to receive(:request)
-          .and_raise(Net::HTTPBadResponse, "malformed line with some-refresh-token")
+      [Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError].each do |error_class|
+        it "classifies #{error_class} without exposing native details" do
+          original = File.binread(credentials_path)
+          http = instance_double(Net::HTTP)
+          allow(Net::HTTP).to receive(:new).and_return(http)
+          allow(http).to receive(:use_ssl=)
+          allow(http).to receive(:open_timeout=)
+          allow(http).to receive(:read_timeout=)
+          allow(http).to receive(:request)
+            .and_raise(error_class, "malformed line with some-refresh-token")
 
-        expect { described_class.exchange_refresh_token(:claude) }
-          .to raise_error(AgentHarness::CredentialRefreshError) { |error|
-            expect(error.error_category).to eq(:transport)
-            expect(error.error_code).to eq(:transport_failure)
-            expect(error.retryable).to be(true)
-            expect(error.context).to eq(cause_class: "Net::HTTPBadResponse")
-            expect(error.message).not_to include("malformed line", "some-refresh-token")
-            expect(error.cause).to be_nil
-            expect(error.full_message).not_to include("malformed line", "some-refresh-token")
-          }
-        expect(File.binread(credentials_path)).to eq(original)
+          expect { described_class.exchange_refresh_token(:claude) }
+            .to raise_error(AgentHarness::CredentialRefreshError) { |error|
+              expect(error.error_category).to eq(:transport)
+              expect(error.error_code).to eq(:transport_failure)
+              expect(error.retryable).to be(true)
+              expect(error.context).to eq(cause_class: error_class.name)
+              expect(error.message).not_to include("malformed line", "some-refresh-token")
+              expect(error.cause).to be_nil
+              expect(error.full_message).not_to include("malformed line", "some-refresh-token")
+            }
+          expect(File.binread(credentials_path)).to eq(original)
+        end
       end
 
       it "rejects malformed successful results before changing credentials" do
