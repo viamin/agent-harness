@@ -1007,7 +1007,7 @@ RSpec.describe AgentHarness::Authentication do
       it "exchanges refresh token and returns claudeAiOauth shape" do
         stub_token_endpoint(status: 200, body: token_response)
 
-        result = described_class.exchange_refresh_token(:claude)
+        result = AgentHarness.exchange_refresh_token(:claude)
 
         expect(result).to have_key(:claudeAiOauth)
         oauth = result[:claudeAiOauth]
@@ -1019,7 +1019,7 @@ RSpec.describe AgentHarness::Authentication do
       it "persists the rotated tokens to the credentials file" do
         stub_token_endpoint(status: 200, body: token_response)
 
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
 
         credentials = JSON.parse(File.read(credentials_path))
         expect(credentials["claudeAiOauth"]["accessToken"]).to eq("fresh-access-token")
@@ -1031,7 +1031,7 @@ RSpec.describe AgentHarness::Authentication do
         stub_token_endpoint(status: 200, body: token_response)
 
         before_exchange = Time.now
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
 
         credentials = JSON.parse(File.read(credentials_path))
         expires_at = Time.parse(credentials["expiresAt"])
@@ -1071,7 +1071,7 @@ RSpec.describe AgentHarness::Authentication do
 
         stub_token_endpoint(status: 200, body: token_response)
 
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
 
         updated = JSON.parse(File.read(credentials_path))
         expect(updated["custom_field"]).to eq("preserved")
@@ -1099,7 +1099,7 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "raises AuthenticationError" do
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError, /No refresh token found/)
       end
     end
@@ -1112,14 +1112,14 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "raises AuthenticationError" do
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError, /No refresh token found/)
       end
     end
 
     context "when no credentials file exists" do
       it "raises AuthenticationError" do
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError, /No refresh token found/)
       end
     end
@@ -1138,7 +1138,7 @@ RSpec.describe AgentHarness::Authentication do
           "error_description" => "The refresh token has already been used"
         })
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError) { |error|
             expect(error.error_code).to eq(:refresh_token_reused)
             expect(error.retryable).to be(false)
@@ -1153,7 +1153,7 @@ RSpec.describe AgentHarness::Authentication do
           "message" => "Token was already consumed"
         })
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError) { |error|
             expect(error.error_code).to eq(:refresh_token_reused)
           }
@@ -1184,7 +1184,7 @@ RSpec.describe AgentHarness::Authentication do
           "error_description" => "Refresh token expired"
         })
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError) { |error|
             expect(error.error_code).to eq(:invalid_refresh_token)
             expect(error.retryable).to be(false)
@@ -1235,7 +1235,7 @@ RSpec.describe AgentHarness::Authentication do
           headers: {"Retry-After" => "7"}
         )
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:rate_limited)
             expect(error.error_code).to eq(:throttled)
@@ -1250,7 +1250,7 @@ RSpec.describe AgentHarness::Authentication do
         original = File.binread(credentials_path)
         stub_token_endpoint(status: 503, body: {"message" => "upstream internals"})
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:service_unavailable)
             expect(error.error_code).to eq(:provider_unavailable)
@@ -1279,7 +1279,7 @@ RSpec.describe AgentHarness::Authentication do
         allow(http).to receive(:read_timeout=)
         allow(http).to receive(:request).and_raise(Net::ReadTimeout.new("token-bearing native detail"))
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:transport)
             expect(error.error_code).to eq(:timeout)
