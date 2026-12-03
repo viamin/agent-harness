@@ -62,7 +62,7 @@ module AgentHarness
       background_cleanup_scheduled = false
 
       apply_container_preparation(preparation, timeout: timeout, deadline: deadline, env: env, cleanup_steps: cleanup_steps)
-      execution_tracking = if timeout && !preparation.nil? && !preparation.empty?
+      execution_tracking = if execution_tracking_required?(timeout, preparation, execution_options)
         build_container_execution_tracking(normalized_command, env: env)
       end
       docker_cmd = build_docker_command_for_execution(
@@ -80,9 +80,7 @@ module AgentHarness
           stdin_data: stdin_data,
           **execution_options
         )
-      rescue IdleTimeoutError
-        raise
-      rescue TimeoutError
+      rescue CancelledError
         schedule_container_cleanup_preparation(
           cleanup_steps,
           held_preparation_locks,
@@ -92,6 +90,19 @@ module AgentHarness
         )
         background_cleanup_scheduled = true
         held_preparation_locks = []
+        raise
+      rescue TimeoutError => e
+        schedule_container_cleanup_preparation(
+          cleanup_steps,
+          held_preparation_locks,
+          command_name: command_name,
+          termination_command: execution_tracking && execution_tracking[:terminate_command],
+          finalizer_command: execution_tracking && execution_tracking[:cleanup_command]
+        )
+        background_cleanup_scheduled = true
+        held_preparation_locks = []
+        raise if e.is_a?(IdleTimeoutError)
+
         raise TimeoutError, "Command timed out after #{timeout} seconds: #{command_name}"
       end
       begin
@@ -316,6 +327,10 @@ module AgentHarness
         ),
         cleanup_command: build_container_shell_command("rm -rf #{state_dir}", env: env)
       }
+    end
+
+    def execution_tracking_required?(timeout, preparation, execution_options)
+      execution_options[:cancellation] || (timeout && !preparation.nil? && !preparation.empty?)
     end
 
     def build_docker_command_for_execution(command, env:, stdin_data:, execution_tracking:)

@@ -298,12 +298,15 @@ RSpec.describe AgentHarness::Providers::Opencode do
 
         expect(result).to eq(
           healthy: false,
+          preflight: :performed,
           reason: "MiniMax Token Plan rate limit reached",
           error_category: :rate_limited,
           diagnostics: {
             category: :transient,
             code: :rate_limited,
+            status: :failed,
             retryable: true,
+            operation: :chat,
             stage: :provider_request
           }
         )
@@ -378,7 +381,14 @@ RSpec.describe AgentHarness::Providers::Opencode do
 
         result = provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
 
-        expect(result).to eq(healthy: true)
+        expect(result).to eq(
+          healthy: true,
+          preflight: :performed,
+          diagnostics: {
+            category: :success, code: :provider_check_succeeded, status: :succeeded,
+            retryable: false, operation: :chat, stage: :provider_request
+          }
+        )
       end
 
       it "does not classify unrelated transport failures as rate limits" do
@@ -391,12 +401,15 @@ RSpec.describe AgentHarness::Providers::Opencode do
 
         expect(result).to eq(
           healthy: false,
+          preflight: :performed,
           reason: "MiniMax preflight request failed",
           error_category: :transient,
           diagnostics: {
             category: :transient,
             code: :connection_failed,
+            status: :failed,
             retryable: true,
+            operation: :chat,
             stage: :provider_request
           }
         )
@@ -404,19 +417,20 @@ RSpec.describe AgentHarness::Providers::Opencode do
 
       [
         [{category: :authentication, code: :invalid_credential, retryable: false, http_status: 401},
-          {category: :authentication, code: :invalid_credential, http_status: 401, retryable: false,
-           stage: :provider_request}],
+          {category: :authentication, code: :invalid_credential, status: :failed, http_status: 401, retryable: false,
+           operation: :chat, stage: :provider_request}],
         [{category: :configuration, code: :invalid_configuration, retryable: false, http_status: 404},
-          {category: :configuration, code: :invalid_configuration, http_status: 404, retryable: false,
-           stage: :provider_request}],
+          {category: :configuration, code: :invalid_configuration, status: :failed, http_status: 404, retryable: false,
+           operation: :chat, stage: :provider_request}],
         [{category: :context_length, code: :context_length_exceeded, retryable: false},
-          {category: :context_length, code: :context_length_exceeded, retryable: false,
-           stage: :provider_request}],
+          {category: :context_length, code: :context_length_exceeded, status: :failed, retryable: false,
+           operation: :chat, stage: :provider_request}],
         [{category: :transient, code: :timeout, retryable: true},
-          {category: :transient, code: :timeout, retryable: true, stage: :provider_request}],
+          {category: :transient, code: :timeout, status: :failed, retryable: true,
+           operation: :chat, stage: :provider_request}],
         [{category: :transient, code: :service_unavailable, retryable: true, http_status: 503},
-          {category: :transient, code: :service_unavailable, http_status: 503, retryable: true,
-           stage: :provider_request}]
+          {category: :transient, code: :service_unavailable, status: :failed, http_status: 503, retryable: true,
+           operation: :chat, stage: :provider_request}]
       ].each do |error, diagnostics|
         it "retains allowlisted #{error[:code]} preflight diagnostics" do
           allow(transport).to receive(:call).and_return(status: :failed, error: error)
@@ -437,8 +451,8 @@ RSpec.describe AgentHarness::Providers::Opencode do
         result = provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
 
         expect(result[:diagnostics]).to eq(
-          category: :transient, code: :rate_limited, http_status: 429, retryable: true,
-          retry_after_seconds: 30.0, stage: :provider_request
+          category: :transient, code: :rate_limited, status: :failed, http_status: 429, retryable: true,
+          retry_after_seconds: 30.0, operation: :chat, stage: :provider_request
         )
         expect(result[:reset_at]).to be_within(0.1).of(Time.now.utc + 30)
       end
@@ -455,7 +469,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         result = provider.preflight_check(env: runtime.env, timeout: 5, provider_runtime: runtime)
 
         expect(result[:diagnostics]).to eq(category: :unknown, code: :unclassified_provider_error,
-          stage: :provider_request)
+          status: :failed, operation: :chat, stage: :provider_request)
         expect(result.to_s).not_to include(secret)
       end
 
@@ -482,20 +496,166 @@ RSpec.describe AgentHarness::Providers::Opencode do
           diagnostics: {
             category: :configuration,
             code: :invalid_configuration,
+            status: :failed,
             retryable: false,
+            operation: :chat,
             stage: :request_validation
           }
         ))
         expect(transport).not_to have_received(:call)
       end
 
-      it "does not probe non-MiniMax runtimes" do
+      it "reports an explicitly skipped preflight for unsupported runtimes" do
         other_runtime = AgentHarness::ProviderRuntime.new(api_provider: "openrouter")
 
         result = provider.preflight_check(env: {}, timeout: 5, provider_runtime: other_runtime)
 
-        expect(result).to eq(healthy: true)
+        expect(result).to eq(
+          healthy: true,
+          preflight: :skipped,
+          diagnostics: {
+            category: :skipped, code: :unsupported_runtime, status: :skipped,
+            retryable: false, operation: :chat, stage: :provider_selection
+          }
+        )
         expect(transport).not_to have_received(:call)
+      end
+
+      %w[zai zai-coding-plan zhipuai zhipuai-coding-plan].each do |api_provider|
+        it "probes the #{api_provider} GLM runtime with its effective request settings" do
+          glm_runtime = AgentHarness::ProviderRuntime.new(
+            model: "#{api_provider}/glm-5.3",
+            base_url: "https://configured.example/api/v4",
+            api_provider: api_provider,
+            env: {"ZHIPU_API_KEY" => "runtime-secret"},
+            chat_base_url: "https://effective.example/api/v4",
+            chat_model: "#{api_provider}/glm-5.3-highspeed",
+            chat_api_key: "effective-secret"
+          )
+          allow(transport).to receive(:call).and_return(status: :succeeded, content: "OK")
+
+          result = provider.preflight_check(env: glm_runtime.env, timeout: 3, provider_runtime: glm_runtime)
+
+          expect(result).to include(healthy: true, preflight: :performed)
+          expect(result[:diagnostics]).to include(
+            category: :success, code: :provider_check_succeeded, status: :succeeded,
+            operation: :chat, stage: :provider_request
+          )
+          expect(transport).to have_received(:call).with(hash_including(
+            timeout: {read_seconds: 3},
+            retry: {max_attempts: 1},
+            candidates: [{
+              provider: :openai,
+              protocol: :chat_completions,
+              authentication_mode: :api_key,
+              model: "glm-5.3-highspeed",
+              endpoint: "https://effective.example/api/v4",
+              credentials: {api_key: "effective-secret"}
+            }]
+          ))
+        end
+      end
+
+      [
+        [{category: :authentication, code: :invalid_credential, http_status: 401, retryable: false},
+          :authentication, :invalid_credential, false],
+        [{category: :billing, code: :billing_unavailable, http_status: 402, retryable: false},
+          :billing, :billing_unavailable, false],
+        [{category: :transient, code: :rate_limited, http_status: 429, retryable: true,
+          retry_after_seconds: 20}, :transient, :rate_limited, true],
+        [{category: :transient, code: :server_error, http_status: 500, retryable: true},
+          :transient, :server_error, true],
+        [{category: :transient, code: :timeout, retryable: true},
+          :transient, :timeout, true]
+      ].each do |error, category, code, retryable|
+        it "exposes bounded GLM #{code} diagnostics without changing its failure class" do
+          glm_runtime = AgentHarness::ProviderRuntime.new(
+            model: "zai-coding-plan/glm-5.3",
+            base_url: "https://api.z.ai/api/coding/paas/v4",
+            api_provider: "zai-coding-plan",
+            env: {"ZAI_API_KEY" => "secret"}
+          )
+          allow(transport).to receive(:call).and_return(status: :failed, error: error)
+
+          result = provider.preflight_check(env: glm_runtime.env, timeout: 4, provider_runtime: glm_runtime)
+
+          expect(result).to include(
+            healthy: false, preflight: :performed, reason: "GLM preflight request failed",
+            error_category: category
+          )
+          expect(result[:diagnostics]).to include(
+            category: category, code: code, status: :failed, retryable: retryable,
+            operation: :chat, stage: :provider_request
+          )
+          expected_limit = if code == :rate_limited
+            :subscription
+          elsif code == :billing_unavailable
+            :metered_credits
+          end
+          expect(result[:diagnostics][:limit_type]).to eq(expected_limit) if expected_limit
+        end
+      end
+
+      it "sanitizes credential-bearing GLM transport details" do
+        secret = "glm-secret-value"
+        glm_runtime = AgentHarness::ProviderRuntime.new(
+          model: "zai/glm-5.3", base_url: "https://api.z.ai/api/paas/v4",
+          api_provider: "zai", env: {"ZAI_API_KEY" => secret}
+        )
+        allow(transport).to receive(:call).and_return(
+          status: :failed,
+          error: {category: secret, code: secret, message: secret, api_key: secret,
+                  headers: {authorization: secret}, endpoint: "https://#{secret}@example.test"}
+        )
+
+        result = provider.preflight_check(env: glm_runtime.env, timeout: 4, provider_runtime: glm_runtime)
+
+        expect(result[:diagnostics]).to eq(
+          category: :unknown, code: :unclassified_provider_error, status: :failed,
+          operation: :chat, stage: :provider_request
+        )
+        expect(result.to_s).not_to include(secret)
+      end
+    end
+
+    describe "#smoke_test" do
+      it "reports a bounded CLI execution timeout without exposing exception text" do
+        secret = "cli-secret-value"
+        allow(mock_executor).to receive(:execute)
+          .and_raise(AgentHarness::TimeoutError, "timed out near #{secret}")
+
+        result = provider.smoke_test(timeout: 2, provider_runtime: {
+          model: "zai-coding-plan/glm-5.3", api_provider: "zai-coding-plan"
+        })
+
+        expect(result[:diagnostics]).to eq(
+          category: :timeout, code: :timeout, status: :failed, retryable: true,
+          operation: :cli_smoke, stage: :cli_execution, output_received: false
+        )
+        expect(result.to_s).not_to include(secret)
+      end
+
+      [
+        ["authentication failed", :authentication, :invalid_credential, false],
+        ["rate limit exceeded", :transient, :rate_limited, true],
+        ["quota exceeded", :billing, :billing_unavailable, false]
+      ].each do |error, category, code, retryable|
+        it "normalizes #{code} CLI failures into public diagnostics" do
+          allow(mock_executor).to receive(:execute).and_return(
+            AgentHarness::CommandExecutor::Result.new(
+              stdout: "", stderr: error, exit_code: 1, duration: 0.1
+            )
+          )
+
+          result = provider.smoke_test(timeout: 2, provider_runtime: {
+            model: "zai-coding-plan/glm-5.3", api_provider: "zai-coding-plan"
+          })
+
+          expect(result[:diagnostics]).to eq(
+            category: category, code: code, status: :failed, retryable: retryable,
+            operation: :cli_smoke, stage: :cli_execution, output_received: false
+          )
+        end
       end
     end
 

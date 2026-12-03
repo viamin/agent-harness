@@ -867,6 +867,40 @@ RSpec.describe AgentHarness::DockerCommandExecutor do
       )
     end
 
+    it "terminates tracked container execution when cancelled without preparation" do
+      cancellation = proc { true }
+      terminate_command = ["terminate"]
+      cleanup_command = ["cleanup"]
+      scheduled_cleanup = nil
+
+      allow(executor).to receive(:build_container_execution_tracking).and_return(
+        {
+          command: ["tracked"],
+          terminate_command: terminate_command,
+          cleanup_command: cleanup_command
+        }
+      )
+      allow(executor).to receive(:schedule_container_cleanup_preparation) do |steps, locks, **options|
+        scheduled_cleanup = {steps: steps, locks: locks, options: options}
+      end
+      allow(executor).to receive(:execute_streaming) do |cmd_array, **|
+        expect(cmd_array).to eq(["docker", "exec", container_id, "tracked"])
+        raise AgentHarness::CancelledError, "Command cancelled: docker"
+      end
+
+      expect {
+        executor.execute(["codex", "exec", "-"], cancellation: cancellation)
+      }.to raise_error(AgentHarness::CancelledError, "Command cancelled: docker")
+
+      expect(scheduled_cleanup.fetch(:steps)).to eq([])
+      expect(scheduled_cleanup.fetch(:locks)).to eq([])
+      expect(scheduled_cleanup.fetch(:options)).to eq(
+        command_name: "codex",
+        termination_command: terminate_command,
+        finalizer_command: cleanup_command
+      )
+    end
+
     it "returns success and schedules async cleanup when container cleanup times out after success" do
       cleanup_timeouts = Queue.new
       first_cleanup_attempt = true
