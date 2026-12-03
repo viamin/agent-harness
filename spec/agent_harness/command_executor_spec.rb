@@ -371,17 +371,25 @@ RSpec.describe AgentHarness::CommandExecutor do
       end
 
       it "terminates the process before re-raising stdout callback failures" do
-        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        Dir.mktmpdir do |directory|
+          pid_file = File.join(directory, "child.pid")
+          callback_started_at = nil
 
-        expect {
-          executor.execute(
-            ["ruby", "-e", "$stdout.sync = true; puts :hi; sleep 5"],
-            on_stdout_chunk: ->(_chunk) { raise "boom" }
-          )
-        }.to raise_error(RuntimeError, "boom")
+          expect {
+            executor.execute(
+              ["ruby", "-e", "File.write(ARGV.fetch(0), Process.pid); $stdout.sync = true; puts :hi; sleep 5", pid_file],
+              on_stdout_chunk: ->(_chunk) {
+                callback_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+                raise "boom"
+              }
+            )
+          }.to raise_error(RuntimeError, "boom")
 
-        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
-        expect(elapsed).to be < 3
+          elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - callback_started_at
+          expect(elapsed).to be < 3
+          child_pid = Integer(File.read(pid_file))
+          expect { Process.kill(0, child_pid) }.to raise_error(Errno::ESRCH)
+        end
       end
 
       it "terminates the process before re-raising heartbeat callback failures" do
