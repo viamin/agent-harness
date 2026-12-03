@@ -1132,6 +1132,7 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "raises AuthenticationError mentioning refresh_token_reused" do
+        original = File.binread(credentials_path)
         stub_token_endpoint(status: 400, body: {
           "error" => "refresh_token_reused",
           "error_description" => "The refresh token has already been used"
@@ -1143,6 +1144,7 @@ RSpec.describe AgentHarness::Authentication do
             expect(error.retryable).to be(false)
             expect(error.message).not_to include("already-used-token", "The refresh token has already been used")
           }
+        expect(File.binread(credentials_path)).to eq(original)
       end
 
       it "raises AuthenticationError when code field contains refresh_token_reused" do
@@ -1176,6 +1178,7 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "classifies invalid_grant without exposing the provider response" do
+        original = File.binread(credentials_path)
         stub_token_endpoint(status: 401, body: {
           "error" => "invalid_grant",
           "error_description" => "Refresh token expired"
@@ -1188,6 +1191,7 @@ RSpec.describe AgentHarness::Authentication do
             expect(error.context).to eq(status: 401)
             expect(error.message).not_to include("Refresh token expired", "some-refresh-token")
           }
+        expect(File.binread(credentials_path)).to eq(original)
       end
 
       it "preserves credentials for an ambiguous provider rejection" do
@@ -1224,6 +1228,7 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "classifies throttling with safe retry metadata" do
+        original = File.binread(credentials_path)
         stub_token_endpoint(
           status: 429,
           body: {"message" => "secret provider response"},
@@ -1238,6 +1243,7 @@ RSpec.describe AgentHarness::Authentication do
             expect(error.retry_after).to eq(7)
             expect(error.message).not_to include("secret provider response", "some-refresh-token")
           }
+        expect(File.binread(credentials_path)).to eq(original)
       end
 
       it "classifies service failures and preserves canonical credentials" do
