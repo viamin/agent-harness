@@ -803,7 +803,8 @@ RSpec.describe AgentHarness::Providers::Opencode do
       it "treats a flag-shaped prompt as literal text" do
         plan = provider.plan_execution(prompt: "--agent=build", tools: :none)
 
-        expect(plan.fetch(:command).last(2)).to eq(["--", "--agent=build"])
+        expect(plan.fetch(:stdin_data)).to eq("--agent=build")
+        expect(plan.fetch(:command)).not_to include("--agent=build")
       end
 
       it "materializes a text-only config without a runtime override" do
@@ -830,11 +831,27 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run", "--", "Hello"],
-          anything
+          ["opencode", "run"],
+          hash_including(stdin_data: "Hello")
         )
 
         provider.send_message(prompt: "Hello")
+      end
+
+      it "raises a typed actionable error when the executor cannot accept stdin" do
+        unsupported_executor = Class.new do
+          def execute(_command, timeout: nil, env: {}, preparation: nil)
+          end
+        end.new
+        unsupported_provider = described_class.new(executor: unsupported_executor)
+
+        expect { unsupported_provider.send_message(prompt: "secret prompt") }
+          .to raise_error(AgentHarness::UnsupportedInputTransportError) { |error|
+            expect(error.provider).to eq(:opencode)
+            expect(error.transport).to eq(:stdin)
+            expect(error.message).to include("stdin_data:")
+            expect(error.message).not_to include("secret prompt")
+          }
       end
 
       it "uses the install contract binary in the runtime command" do
@@ -852,8 +869,8 @@ RSpec.describe AgentHarness::Providers::Opencode do
         allow(described_class).to receive(:installation_contract).and_return(contract)
 
         expect(mock_executor).to receive(:execute).with(
-          [binary, "run", "--", "Hello"],
-          anything
+          [binary, "run"],
+          hash_including(stdin_data: "Hello")
         )
 
         provider.send_message(prompt: "Hello")
@@ -958,7 +975,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run", "--", "Hello"],
+          ["opencode", "run"],
           hash_including(
             preparation: have_attributes(
               file_writes: [
@@ -1004,7 +1021,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run", "--", "Hello"],
+          ["opencode", "run"],
           hash_including(
             preparation: have_attributes(
               file_writes: [
@@ -1037,7 +1054,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run", "--", "Hello"],
+            ["opencode", "run"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -1074,7 +1091,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run", "--", "Hello"],
+            ["opencode", "run"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -1126,7 +1143,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run", "--", "Hello"],
+            ["opencode", "run"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -1179,12 +1196,34 @@ RSpec.describe AgentHarness::Providers::Opencode do
     end
 
     describe "#execution_semantics" do
+      it "reports stdin prompt delivery" do
+        expect(provider.execution_semantics[:prompt_delivery]).to eq(:stdin)
+      end
+
       it "reports uses_subcommand as true" do
         expect(provider.execution_semantics[:uses_subcommand]).to be true
       end
 
       it "reports shared rate-limit reset parsing support" do
         expect(provider.execution_semantics[:parses_rate_limit_reset]).to be true
+      end
+    end
+
+    describe "#plan_execution" do
+      it "exposes exact prompt bytes on stdin while preserving runtime flags" do
+        prompt = "Unicode ☃; $(echo untouched) ' \" &\n"
+        runtime = AgentHarness::ProviderRuntime.new(
+          model: "zai-coding-plan/glm-4.7",
+          flags: ["--session", "session-123", "--agent", "repair"]
+        )
+
+        plan = provider.plan_execution(prompt: prompt, provider_runtime: runtime)
+
+        expect(plan[:command]).to eq([
+          "opencode", "run", "--session", "session-123", "--agent", "repair"
+        ])
+        expect(plan[:stdin_data]).to equal(prompt)
+        expect(plan[:command]).not_to include(prompt)
       end
     end
 
