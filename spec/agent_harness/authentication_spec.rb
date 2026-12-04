@@ -1045,6 +1045,20 @@ RSpec.describe AgentHarness::Authentication do
         expect(result[:claudeAiOauth][:accessToken]).to eq("fresh-access-token")
       end
 
+      it "rejects non-positive or unbounded network deadlines before renewal" do
+        original = File.binread(credentials_path)
+        expect(Net::HTTP).not_to receive(:new)
+
+        aggregate_failures do
+          [0, -1, 61, Float::INFINITY, Float::NAN].each do |timeout|
+            expect { AgentHarness.exchange_refresh_token(:claude, timeout: timeout) }
+              .to raise_error(ArgumentError, "timeout must be greater than zero and at most 60 seconds")
+          end
+        end
+
+        expect(File.binread(credentials_path)).to eq(original)
+      end
+
       it "sends the refresh token in the HTTP request body" do
         http = stub_token_endpoint(status: 200, body: token_response)
 
