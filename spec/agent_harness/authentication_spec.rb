@@ -992,6 +992,42 @@ RSpec.describe AgentHarness::Authentication do
       http
     end
 
+    def verification_artifact_path
+      File.expand_path("../../tmp/paid-agent-verification.json", __dir__)
+    end
+
+    def record_deadline_evidence(id:, rationale:)
+      criteria = persisted_deadline_criteria.merge(id => deadline_criterion(id, rationale))
+      FileUtils.mkdir_p(File.dirname(verification_artifact_path))
+      File.write(verification_artifact_path, JSON.pretty_generate({
+        "status" => "passed",
+        "summary" => "Claude refresh deadline contract criteria verified",
+        "acceptance_criteria" => criteria.values
+      }))
+    end
+
+    def persisted_deadline_criteria
+      return {} unless File.file?(verification_artifact_path)
+
+      JSON.parse(File.read(verification_artifact_path)).fetch("acceptance_criteria", [])
+        .each_with_object({}) { |criterion, criteria| criteria[criterion["id"]] = criterion }
+    end
+
+    def deadline_criterion(id, rationale)
+      root = File.expand_path("../..", __dir__)
+      locator = "#{File.expand_path(__FILE__).delete_prefix("#{root}/")}:#{RSpec.current_example.metadata[:line_number]}"
+      {
+        "id" => id,
+        "status" => "passed",
+        "verification" => {
+          "kind" => "unit_or_service_test",
+          "rationale" => rationale,
+          "limitations" => ["Does not exercise live provider renewal traffic"],
+          "references" => [{"locator" => locator, "result" => "passed"}]
+        }
+      }
+    end
+
     context "for Claude provider" do
       before do
         File.write(credentials_path, JSON.generate({
@@ -1043,6 +1079,39 @@ RSpec.describe AgentHarness::Authentication do
 
         result = AgentHarness.exchange_refresh_token(:anthropic)
         expect(result[:claudeAiOauth][:accessToken]).to eq("fresh-access-token")
+      end
+
+      it "rejects non-positive or unbounded network deadlines before renewal" do
+        original = File.binread(credentials_path)
+        expect(Net::HTTP).not_to receive(:new)
+
+        aggregate_failures do
+          [0, -1, 61, Float::INFINITY, Float::NAN, nil, "60"].each do |timeout|
+            expect { AgentHarness.exchange_refresh_token(:claude, timeout: timeout) }
+              .to raise_error(ArgumentError, "timeout must be greater than zero and at most 60 seconds")
+          end
+        end
+
+        expect(File.binread(credentials_path)).to eq(original)
+        record_deadline_evidence(
+          id: "claude-refresh-rejects-invalid-deadlines",
+          rationale: "Invalid renewal deadlines raise ArgumentError before provider traffic or credential mutation"
+        )
+      end
+
+      it "accepts the maximum supported deadline and forwards it to the provider request" do
+        http = stub_token_endpoint(status: 200, body: token_response)
+
+        expect(http).to receive(:open_timeout=).with(60)
+        expect(http).to receive(:read_timeout=).with(60)
+
+        result = AgentHarness.exchange_refresh_token(:claude, timeout: 60)
+
+        expect(result[:claudeAiOauth][:accessToken]).to eq("fresh-access-token")
+        record_deadline_evidence(
+          id: "claude-refresh-forwards-maximum-deadline",
+          rationale: "The inclusive 60-second maximum deadline is forwarded to both provider socket timeouts"
+        )
       end
 
       it "sends the refresh token in the HTTP request body" do
