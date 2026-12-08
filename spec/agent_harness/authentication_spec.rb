@@ -1310,7 +1310,9 @@ RSpec.describe AgentHarness::Authentication do
             expect(error.error_code).to eq(:throttled)
             expect(error.retryable).to be(true)
             expect(error.retry_after).to eq(7)
+            expect(error.context).to eq(status: 429)
             expect(error.message).not_to include("secret provider response", "some-refresh-token")
+            expect(error.full_message).not_to include("secret provider response", "some-refresh-token")
           }
         expect(File.binread(credentials_path)).to eq(original)
       end
@@ -1325,6 +1327,8 @@ RSpec.describe AgentHarness::Authentication do
             expect(error.error_code).to eq(:provider_unavailable)
             expect(error.retryable).to be(true)
             expect(error.context).to eq(status: 503)
+            expect(error.message).not_to include("upstream internals", "some-refresh-token")
+            expect(error.full_message).not_to include("upstream internals", "some-refresh-token")
           }
         expect(File.binread(credentials_path)).to eq(original)
       end
