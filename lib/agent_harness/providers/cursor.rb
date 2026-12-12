@@ -16,9 +16,9 @@ module AgentHarness
 
       INSTALL_SCRIPT_URL = "https://cursor.com/install"
       INSTALL_TARGET_LATEST = "latest"
-      INSTALL_BUILD = "2026.03.30-a5d3e17"
-      INSTALL_SCRIPT_SHA256 = "8371988b483abec13c07c10e95cccc839da81ebf9596e430d3c90835a227cbad"
-      INSTALL_LINUX_X64_PACKAGE_SHA256 = "e0d4b611db111d2dbe76474386271bff3e1dbb2cc6ddf527f9d5d5801b2ce2a0"
+      INSTALL_BUILD = "2026.12.04-3564be9"
+      INSTALL_SCRIPT_SHA256 = "af63be7f3d96584fa732a9c246ea4b52655ba0a501f69f1627bb0ed6a6cad81f"
+      INSTALL_LINUX_X64_PACKAGE_SHA256 = "49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68"
 
       class << self
         def provider_name
