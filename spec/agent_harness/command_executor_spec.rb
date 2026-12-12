@@ -371,32 +371,46 @@ RSpec.describe AgentHarness::CommandExecutor do
       end
 
       it "terminates the process before re-raising stdout callback failures" do
-        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        callback_started_at = nil
+        pid = nil
 
         expect {
           executor.execute(
-            ["ruby", "-e", "$stdout.sync = true; puts :hi; sleep 5"],
-            on_stdout_chunk: ->(_chunk) { raise "boom" }
+            ["ruby", "-e", "$stdout.sync = true; puts Process.pid; sleep 5"],
+            on_stdout_chunk: lambda { |chunk|
+              pid = Integer(chunk)
+              callback_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              raise "boom"
+            }
           )
         }.to raise_error(RuntimeError, "boom")
 
-        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - callback_started_at
         expect(elapsed).to be < 3
+        expect { Process.kill(0, pid) }.to raise_error(Errno::ESRCH)
       end
 
       it "terminates the process before re-raising heartbeat callback failures" do
-        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        callback_started_at = nil
+        pid_file = File.join(Dir.mktmpdir, "pid")
 
         expect {
           executor.execute(
-            ["ruby", "-e", "sleep 5"],
-            on_heartbeat: ->(**_heartbeat) { raise "boom" },
+            ["ruby", "-e", "File.write(ARGV.fetch(0), Process.pid); sleep 5", pid_file],
+            on_heartbeat: lambda { |**_heartbeat|
+              next unless File.file?(pid_file)
+
+              callback_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              raise "boom"
+            },
             heartbeat_interval: 0.1
           )
         }.to raise_error(RuntimeError, "boom")
 
-        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - callback_started_at
         expect(elapsed).to be < 3
+        pid = Integer(File.read(pid_file))
+        expect { Process.kill(0, pid) }.to raise_error(Errno::ESRCH)
       end
     end
 
