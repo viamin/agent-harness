@@ -2,6 +2,8 @@
 
 ### Bug Fixes
 
+* enforce OpenCode tool-free text mode across repository and inline configuration, reject remote or resumed text sessions, and preserve flag-shaped prompts as literal input.
+
 * **api:** classify unusable empty chat responses, refusals, and truncations while preserving provider terminal diagnostics, partial tool state, usage, and cost ([#552](https://github.com/viamin/agent-harness/issues/552)).
 
 ### Features

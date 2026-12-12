@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "securerandom"
 require "shellwords"
 
 module AgentHarness
@@ -10,6 +11,7 @@ module AgentHarness
     # Provides integration with the OpenCode CLI tool.
     class Opencode < Base
       CLI_PACKAGE = "opencode-ai"
+      TEXT_AGENT = "agent-harness-text"
       SUPPORTED_CLI_VERSION = "1.19.6"
       SUPPORTED_CLI_REQUIREMENT = Gem::Requirement.new(">= #{SUPPORTED_CLI_VERSION}", "< 2.0.0").freeze
       INSTALL_COMMAND_PREFIX = ["npm", "install", "-g", "--ignore-scripts"].freeze
@@ -254,6 +256,10 @@ module AgentHarness
         }
       end
 
+      def supports_tool_control?
+        true
+      end
+
       def error_patterns
         COMMON_ERROR_PATTERNS
       end
@@ -318,6 +324,13 @@ module AgentHarness
           cmd += runtime.flags unless runtime.flags.empty?
         end
 
+        if options[:tools] == :none
+          validate_text_runtime_flags!(runtime)
+          # Avoid merging permissions from an ambient agent or legacy mode with this name.
+          options[:opencode_text_agent] = "#{TEXT_AGENT}-#{SecureRandom.hex(16)}"
+          cmd += ["--agent", options.fetch(:opencode_text_agent), "--title", "Agent Harness text request"]
+        end
+
         cmd
       end
 
@@ -328,17 +341,21 @@ module AgentHarness
       def build_env(options)
         env = super
         runtime = options[:provider_runtime]
-        return env unless runtime
-
-        env["OPENAI_BASE_URL"] = runtime.base_url if runtime.base_url
+        env["OPENAI_BASE_URL"] = runtime.base_url if runtime&.base_url
+        if options[:tools] == :none
+          env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
+          env["OPENCODE_CONFIG_CONTENT"] = serialize_opencode_config(execution_config(options))
+          env["OPENCODE_PERMISSION"] = nil
+        end
         env
       end
 
       def build_execution_preparation(options)
         runtime = options[:provider_runtime]
-        return nil unless runtime
+        text_only = options[:tools] == :none
+        return nil unless runtime || text_only
 
-        config_payload = opencode_config_payload(runtime)
+        config_payload = execution_config(options)
         return nil unless config_payload
 
         ExecutionPreparation.new(
@@ -350,6 +367,35 @@ module AgentHarness
             }
           ]
         )
+      end
+
+      def validate_text_runtime_flags!(runtime)
+        forbidden = %w[--agent --title --attach --command --continue --session --fork --mini --]
+        return unless runtime&.flags&.any? do |flag|
+          forbidden.include?(flag.split("=", 2).first) ||
+            (flag.match?(/\A-[^-]/) && !flag.start_with?("-m"))
+        end
+
+        raise ConfigurationError, "OpenCode tools: :none requires a fresh local text session without command or session overrides"
+      end
+
+      def execution_config(options)
+        runtime = options[:provider_runtime]
+        payload = runtime ? opencode_config_payload(runtime) : {}
+        apply_text_request_config!(payload, options.fetch(:opencode_text_agent)) if options[:tools] == :none
+        payload
+      end
+
+      def apply_text_request_config!(payload, agent_name)
+        payload["permission"] = {"*" => "deny"}
+        agents = payload["agent"] ||= {}
+        raise ConfigurationError, "OpenCode agent configuration must be an object" unless agents.is_a?(Hash)
+
+        agents[agent_name] = {
+          "mode" => "primary", "description" => "Text-only response",
+          "prompt" => "Respond directly to the supplied prompt using only the provided information. Do not use tools.",
+          "permission" => {"*" => "deny"}, "tools" => {"*" => false}
+        }
       end
 
       def default_timeout
