@@ -484,6 +484,10 @@ RSpec.describe AgentHarness::Providers::Codex do
     end
 
     describe "#execution_semantics" do
+      it "reports stdin prompt delivery" do
+        expect(provider.execution_semantics[:prompt_delivery]).to eq(:stdin)
+      end
+
       it "reports sandbox_aware as true" do
         expect(provider.execution_semantics[:sandbox_aware]).to be true
       end
@@ -494,6 +498,22 @@ RSpec.describe AgentHarness::Providers::Codex do
 
       it "reports output_format as json" do
         expect(provider.execution_semantics[:output_format]).to eq(:json)
+      end
+    end
+
+    describe "#plan_execution" do
+      it "exposes the exact prompt as stdin data while preserving execution flags" do
+        runtime = AgentHarness::ProviderRuntime.new(model: "gpt-5", flags: ["--ephemeral"])
+        prompt = "Unicode ☃; $(echo untouched) ' \" &\n"
+
+        plan = provider.plan_execution(prompt: prompt, session: "session-123", provider_runtime: runtime)
+
+        expect(plan[:command]).to eq([
+          "codex", "exec", "--json", "--session", "session-123",
+          "--model", "gpt-5", "--ephemeral", "-"
+        ])
+        expect(plan[:stdin_data]).to equal(prompt)
+        expect(plan[:command]).not_to include(prompt)
       end
     end
 
@@ -509,19 +529,62 @@ RSpec.describe AgentHarness::Providers::Codex do
         )
       end
 
-      it "builds command with exec subcommand, --json flag, and positional prompt" do
+      it "exposes bounded failure metadata for unsuccessful text responses" do
+        failure_result = AgentHarness::CommandExecutor::Result.new(
+          stdout: "",
+          stderr: "Error: HTTP 429 Too Many Requests; authorization: Bearer secret",
+          exit_code: 1,
+          duration: 1.0
+        )
+        allow(mock_executor).to receive(:execute).and_return(failure_result)
+
+        response = provider.send_message(prompt: "Hello", mode: :text, text_transport: :cli)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :transient,
+          code: :rate_limited,
+          retryable: true
+        )
+        expect(response.metadata.to_s).not_to include("Bearer secret")
+      end
+
+      it "builds command with exec subcommand, --json flag, and stdin sentinel" do
         expect(mock_executor).to receive(:execute).with(
-          ["codex", "exec", "--json", "Hello"],
-          anything
+          ["codex", "exec", "--json", "-"],
+          hash_including(stdin_data: "Hello")
         ).and_return(success_result)
 
         provider.send_message(prompt: "Hello")
       end
 
+      it "raises a typed actionable error when the executor cannot accept stdin" do
+        unsupported_executor = Class.new do
+          def execute(_command, timeout: nil, env: {}, preparation: nil)
+          end
+        end.new
+        provider = described_class.new(executor: unsupported_executor)
+
+        expect { provider.send_message(prompt: "secret prompt") }
+          .to raise_error(AgentHarness::UnsupportedInputTransportError) { |error|
+            expect(error.provider).to eq(:codex)
+            expect(error.transport).to eq(:stdin)
+            expect(error.message).to include("stdin_data:")
+            expect(error.message).not_to include("secret prompt")
+          }
+      end
+
+      it "preserves cooperative cancellation errors from the executor" do
+        cancellation_error = AgentHarness::CancelledError.new("Command cancelled: codex")
+        allow(mock_executor).to receive(:execute).and_raise(cancellation_error)
+
+        expect { provider.send_message(prompt: "Hello", cancellation: -> { true }) }
+          .to raise_error(cancellation_error)
+      end
+
       it "includes session flags when session is provided" do
         expect(mock_executor).to receive(:execute).with(
-          ["codex", "exec", "--json", "--session", "session-123", "Hello"],
-          anything
+          ["codex", "exec", "--json", "--session", "session-123", "-"],
+          hash_including(stdin_data: "Hello")
         ).and_return(success_result)
 
         provider.send_message(prompt: "Hello", session: "session-123")
@@ -534,8 +597,8 @@ RSpec.describe AgentHarness::Providers::Codex do
         it "includes --full-auto to skip nested sandboxing" do
           allow(docker_executor).to receive(:is_a?).with(AgentHarness::DockerCommandExecutor).and_return(true)
           expect(docker_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--full-auto", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--full-auto", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello")
@@ -544,8 +607,8 @@ RSpec.describe AgentHarness::Providers::Codex do
         it "uses only the bypass flag when externally sandboxed, skipping --full-auto" do
           allow(docker_executor).to receive(:is_a?).with(AgentHarness::DockerCommandExecutor).and_return(true)
           expect(docker_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", externally_sandboxed: true)
@@ -555,8 +618,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "when dangerous_mode is requested" do
         it "includes --full-auto" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--full-auto", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--full-auto", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", dangerous_mode: true)
@@ -588,8 +651,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "includes default_flags in the command" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--quiet", "--no-color", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--quiet", "--no-color", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider_with_flags.send_message(prompt: "Hello")
@@ -607,8 +670,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "strips --full-auto from default_flags to avoid sandbox mode conflict" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--quiet", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--quiet", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider_with_full_auto.send_message(prompt: "Hello")
@@ -1012,8 +1075,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "with dangerous_mode option" do
         it "includes --full-auto flag" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--full-auto", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--full-auto", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", dangerous_mode: true)
@@ -1023,8 +1086,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "with externally_sandboxed option" do
         it "includes bypass flag compatible with current codex cli" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", externally_sandboxed: true)
@@ -1041,8 +1104,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "includes bypass flag from config" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           sandboxed_provider.send_message(prompt: "Hello")
@@ -1052,8 +1115,8 @@ RSpec.describe AgentHarness::Providers::Codex do
       context "with both dangerous_mode and externally_sandboxed" do
         it "uses only the bypass flag, skipping --full-auto to avoid sandbox mode conflict" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "Hello"],
-            anything
+            ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           provider.send_message(prompt: "Hello", dangerous_mode: true, externally_sandboxed: true)
@@ -1070,8 +1133,8 @@ RSpec.describe AgentHarness::Providers::Codex do
 
         it "does not include bypass flag when per-call option is false" do
           expect(mock_executor).to receive(:execute).with(
-            ["codex", "exec", "--json", "Hello"],
-            anything
+            ["codex", "exec", "--json", "-"],
+            hash_including(stdin_data: "Hello")
           ).and_return(success_result)
 
           sandboxed_provider.send_message(prompt: "Hello", externally_sandboxed: false)
@@ -5237,6 +5300,81 @@ RSpec.describe AgentHarness::Providers::Codex do
           expect(summary[:total_output_tokens]).to eq(25)
           expect(summary[:total_tokens]).to eq(75)
         end
+      end
+    end
+
+    describe "#parse_container_output failure metadata" do
+      subject(:provider) { described_class.new }
+
+      cases = {
+        "rejected credentials" => ["Error: incorrect API key", :authentication, :invalid_credential, false],
+        "invalid configuration" => ["Error loading configuration: invalid value", :configuration, :invalid_configuration, false],
+        "model policy rejection" => [
+          "The 'gpt-test' model is not supported when using Codex with a ChatGPT account",
+          :configuration, :model_not_allowed, false
+        ],
+        "subscription usage exhaustion" => [
+          "You have reached your ChatGPT usage limit. Try again later.",
+          :billing, :subscription_usage_limit, false
+        ],
+        "metered credit exhaustion" => ["Your account has insufficient credits", :billing, :billing_unavailable, false],
+        "metered quota exhaustion" => ["Quota exceeded for this account", :billing, :billing_unavailable, false],
+        "rate limiting" => ["HTTP 429 Too Many Requests", :transient, :rate_limited, true],
+        "transport timeout" => ["request timed out", :transient, :timeout, true],
+        "upstream failure" => ["HTTP 503 service unavailable", :transient, :service_unavailable, true]
+      }
+
+      cases.each do |description, (stderr, category, code, retryable)|
+        it "classifies #{description}" do
+          response = provider.parse_container_output(stdout: "", stderr: stderr, exit_code: 1)
+
+          expect(response.metadata[:failure]).to eq(category: category, code: code, retryable: retryable)
+          expect(response.exit_code).to eq(1)
+        end
+      end
+
+      it "preserves an unknown process exit without inferring OOM" do
+        response = provider.parse_container_output(stdout: "", stderr: "Killed", exit_code: 137)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :unknown,
+          code: :unclassified_provider_error,
+          retryable: nil
+        )
+        expect(response.exit_code).to eq(137)
+      end
+
+      it "omits failure metadata for success" do
+        response = provider.parse_container_output(stdout: '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}')
+
+        expect(response).to be_success
+        expect(response.metadata).not_to have_key(:failure)
+      end
+
+      it "does not classify misleading assistant tool output" do
+        stdout = JSON.generate(
+          type: "item.completed",
+          item: {type: "agent_message", text: "Tool reported: HTTP 401, 429, and insufficient credits"}
+        )
+        response = provider.parse_container_output(stdout: stdout, exit_code: 1)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :unknown,
+          code: :unclassified_provider_error,
+          retryable: nil
+        )
+      end
+
+      it "classifies an explicit stdout error envelope without retaining its body" do
+        stdout = JSON.generate(type: "error", error: "invalid API key sk-secret")
+        response = provider.parse_container_output(stdout: stdout, exit_code: 1)
+
+        expect(response.metadata[:failure]).to eq(
+          category: :authentication,
+          code: :invalid_credential,
+          retryable: false
+        )
+        expect(response.metadata.to_s).not_to include("sk-secret")
       end
     end
 

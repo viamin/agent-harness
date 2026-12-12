@@ -381,9 +381,12 @@ module AgentHarness
 
     # Exchange a stored refresh token for a fresh access token
     # @param provider_name [Symbol] the provider name
+    # @param options [Hash] provider-specific renewal options
+    # @option options [Numeric] :timeout finite network timeout in seconds (Claude: 10 by default, maximum 60)
     # @return [Hash] credential in claudeAiOauth shape
     # @raise [UnsupportedAuthFlowError] if provider doesn't support token exchange
-    # @raise [AuthenticationError] if the refresh token is missing, reused, or exchange fails
+    # @raise [AuthenticationError] if refresh material is missing or unrecoverable
+    # @raise [CredentialRefreshError] for classified transient or malformed renewal failures
     def exchange_refresh_token(provider_name, **options)
       Authentication.exchange_refresh_token(provider_name, **options)
     end

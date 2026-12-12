@@ -502,7 +502,9 @@ RSpec.describe AgentHarness::ProviderHealthCheck do
               healthy: false,
               reason: "API base URL is unreachable",
               error_category: :transient,
-              reset_at: Time.utc(2026, 11, 1)
+              reset_at: Time.utc(2026, 11, 1),
+              diagnostics: {category: :transient, code: :service_unavailable, http_status: 503,
+                            retryable: true, stage: :provider_request}
             }
           end
 
@@ -527,6 +529,63 @@ RSpec.describe AgentHarness::ProviderHealthCheck do
         expect(result[:error_category]).to eq(:transient)
         expect(result[:check]).to eq(:preflight)
         expect(result[:reset_at]).to eq(Time.utc(2026, 11, 1))
+        expect(result[:diagnostics]).to eq(
+          category: :transient, code: :service_unavailable, http_status: 503,
+          retryable: true, stage: :provider_request
+        )
+      end
+    end
+
+    context "when provider API preflight succeeds but CLI smoke times out" do
+      let(:provider_class) do
+        Class.new(AgentHarness::Providers::Base) do
+          class << self
+            def provider_name = :test_provider
+            def binary_name = "test-cli"
+            def available? = true
+          end
+
+          def preflight_check(env:, timeout: 10)
+            {
+              healthy: true,
+              preflight: :performed,
+              diagnostics: {
+                category: :success, code: :provider_check_succeeded, status: :succeeded,
+                retryable: false, operation: :chat, stage: :provider_request
+              }
+            }
+          end
+
+          def smoke_test(timeout: nil, provider_runtime: nil)
+            {
+              ok: false, status: "error", message: "CLI smoke timed out", error_category: :timeout,
+              diagnostics: {
+                category: :timeout, code: :timeout, status: :failed, retryable: true,
+                operation: :cli_smoke, stage: :cli_execution, output_received: false
+              }
+            }
+          end
+        end
+      end
+
+      before do
+        registry.register(:test_provider, provider_class)
+        allow(AgentHarness::Authentication).to receive(:auth_status)
+          .with(:test_provider)
+          .and_return({valid: true, expires_at: nil, error: nil})
+      end
+
+      it "keeps provider-request success separate from bounded CLI-stage evidence" do
+        result = described_class.check(:test_provider)
+
+        expect(result).to include(status: "error", error_category: :timeout, check: :smoke_test)
+        expect(result[:preflight_diagnostics]).to include(
+          status: :succeeded, operation: :chat, stage: :provider_request
+        )
+        expect(result[:diagnostics]).to include(
+          status: :failed, code: :timeout, operation: :cli_smoke,
+          stage: :cli_execution, output_received: false
+        )
       end
     end
 

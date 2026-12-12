@@ -173,6 +173,74 @@ module AgentHarness
         ],
         transient_error: OAUTH_REFRESH_TRANSIENT_PATTERNS + SHARED_OUTPUT_ERROR_PATTERNS[:transient_error]
       ).tap { |h| h.each_value(&:freeze) }.freeze
+      CLI_FAILURE_RULES = [
+        {
+          category: :authentication, code: :invalid_credential, retryable: false,
+          patterns: STDERR_ERROR_PATTERNS[:auth_expired] + [/missing.*(?:api.*key|credential)/i]
+        },
+        {
+          category: :configuration, code: :model_not_allowed, retryable: false,
+          patterns: MODEL_REJECTION_PATTERNS + [
+            /model .* (?:not available|not allowed|does not exist)/i,
+            /unsupported model/i
+          ]
+        },
+        {
+          category: :billing, code: :subscription_usage_limit, retryable: false,
+          patterns: [
+            /(?:chatgpt|subscription|plan) usage limit/i,
+            /usage limit reached.*(?:try again|reset)/i,
+            /free tier limit reached/i,
+            /please upgrade to a paid plan/i
+          ]
+        },
+        {
+          category: :billing, code: :billing_unavailable, retryable: false,
+          patterns: [
+            /insufficient (?:credits?|funds|quota)/i,
+            /(?:credits?|billing quota).*(?:exhausted|depleted|used up)/i,
+            /billing.*(?:inactive|required|unavailable)/i,
+            /payment required/i,
+            /quota.*exceeded/i
+          ]
+        },
+        {
+          category: :transient, code: :rate_limited, retryable: true,
+          patterns: STDERR_ERROR_PATTERNS[:rate_limited]
+        },
+        {
+          category: :transient, code: :timeout, retryable: true,
+          patterns: [/(?:timed? out|timeout)/i]
+        },
+        {
+          category: :transient, code: :service_unavailable, retryable: true,
+          patterns: [/(?:service|upstream).*(?:unavailable|overloaded)/i, /\b503\b/]
+        },
+        {
+          category: :transient, code: :server_error, retryable: true,
+          patterns: [/\b50[02-9]\b/, /internal server error/i]
+        },
+        {
+          category: :transient, code: :connection_failed, retryable: true,
+          patterns: [/(?:connection|network).*(?:failed|error|reset|closed)/i, /responses_websocket.*failed to connect/i]
+        },
+        {
+          category: :configuration, code: :invalid_configuration, retryable: false,
+          patterns: [
+            /(?:invalid|failed to (?:load|parse)|error (?:loading|parsing)).*config/i,
+            /config(?:uration)?.*(?:invalid|malformed)/i,
+            /invalid.*(?:base url|endpoint)/i
+          ]
+        }
+      ].each do |rule|
+        rule[:patterns].freeze
+        rule.freeze
+      end.freeze
+      UNKNOWN_CLI_FAILURE = {
+        category: :unknown,
+        code: :unclassified_provider_error,
+        retryable: nil
+      }.freeze
       MODEL_LIST_REQUESTS = [
         {
           method: "initialize",
@@ -234,6 +302,20 @@ module AgentHarness
           when :stderr
             classify_stderr_chunk(text)
           end
+        end
+
+        # Produces public, bounded diagnostics from CLI-authored failure data.
+        # Stdout is considered only when it is an explicit JSONL error envelope;
+        # assistant and tool output is intentionally excluded.
+        def classify_failure_from_result(stdout:, stderr:)
+          trusted_failure_texts(stdout, stderr).each do |text|
+            rule = CLI_FAILURE_RULES.find do |candidate|
+              candidate[:patterns].any? { |pattern| text.match?(pattern) }
+            end
+            return rule.slice(:category, :code, :retryable) if rule
+          end
+
+          UNKNOWN_CLI_FAILURE.dup
         end
 
         def available?
@@ -571,6 +653,19 @@ module AgentHarness
 
         private
 
+        def trusted_failure_texts(stdout, stderr)
+          stdout_errors = stdout.to_s.each_line.filter_map do |line|
+            event = parse_stdout_jsonl_event(line.strip)
+            next unless event.is_a?(Hash)
+
+            event = unwrap_classification_event(event)
+            extract_jsonl_error_text(event) if event.is_a?(Hash)
+          end
+          stderr_text = stderr.to_s
+          stdout_errors << stderr_text unless stderr_text.strip.empty?
+          stdout_errors
+        end
+
         def classify_stdout_chunk(text, buffer)
           # Prepend any leftover data from a previous partial chunk.
           data = buffer ? (buffer.slice!(0..-1) + text) : text
@@ -826,7 +921,7 @@ module AgentHarness
 
       def execution_semantics
         {
-          prompt_delivery: :arg,
+          prompt_delivery: :stdin,
           output_format: :json,
           sandbox_aware: true,
           uses_subcommand: true,
@@ -1002,6 +1097,14 @@ module AgentHarness
           tokens = parsed[:tokens]
         end
 
+        metadata = {legitimate_exit_codes: legitimate}
+        unless legitimate.include?(result.exit_code)
+          metadata[:failure] = self.class.classify_failure_from_result(
+            stdout: result.stdout,
+            stderr: result.stderr
+          )
+        end
+
         response = Response.new(
           output: output,
           exit_code: result.exit_code,
@@ -1009,9 +1112,7 @@ module AgentHarness
           provider: self.class.provider_name,
           model: @config.model,
           tokens: tokens,
-          metadata: {
-            legitimate_exit_codes: legitimate
-          },
+          metadata: metadata,
           error: error
         )
 
@@ -1024,7 +1125,12 @@ module AgentHarness
             model: @config.model,
             tokens: tokens,
             metadata: {
-              legitimate_exit_codes: legitimate
+              legitimate_exit_codes: legitimate,
+              failure: {
+                category: :configuration,
+                code: :sandbox_failure,
+                retryable: false
+              }
             },
             error: "Sandbox failure detected: #{result.stderr.strip}"
           )
@@ -1086,9 +1192,13 @@ module AgentHarness
 
         cmd += test_command_overrides if options[:smoke_test]
 
-        cmd << prompt
+        cmd << "-"
 
         cmd
+      end
+
+      def prompt_stdin_data(prompt, _options)
+        prompt
       end
 
       def build_env(options)
