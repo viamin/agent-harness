@@ -18,6 +18,34 @@
 
 * close the RDR-072 upstream epic from #437's retained-scope evidence while keeping unpublished capabilities and downstream adoption behind their explicit release and integration gates ([#430](https://github.com/viamin/agent-harness/issues/430)).
 
+## [0.46.10](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.9...agent-harness/v0.46.10) (2026-12-12)
+
+
+### Bug Fixes
+
+* **anthropic:** classify structured usage limits ([#595](https://github.com/viamin/agent-harness/issues/595)) ([6868d55](https://github.com/viamin/agent-harness/commit/6868d559feb6eb1cef7a03af2bbbbba70ac52fca))
+* **auth:** classify Claude OAuth refresh failures without exposing provider responses ([#603](https://github.com/viamin/agent-harness/issues/603)) ([24f8717](https://github.com/viamin/agent-harness/commit/24f87175fb31b8ad85b21b7981062385cc515e70))
+* **auth:** classify Claude OAuth refresh failures without exposing provider responses ([#611](https://github.com/viamin/agent-harness/issues/611)) ([e1a1253](https://github.com/viamin/agent-harness/commit/e1a12533741b7c50c7e95b6a5f6382d10576f036))
+* **auth:** document safe Claude renewal errors ([#618](https://github.com/viamin/agent-harness/issues/618)) ([77bdf3a](https://github.com/viamin/agent-harness/commit/77bdf3a15f59ee7fd2bb0798a001fe0969aad4c8))
+* **codex:** support argument-safe prompt delivery in public execution plans ([#600](https://github.com/viamin/agent-harness/issues/600)) ([03483fb](https://github.com/viamin/agent-harness/commit/03483fb11d3a6fd6bfb5155559167906a25c6e6b))
+* **deps-dev:** bump @anthropic-ai/claude-code from 2.1.329 to 2.1.332 in /vendor/pins/claude ([#591](https://github.com/viamin/agent-harness/issues/591)) ([2f81cc0](https://github.com/viamin/agent-harness/commit/2f81cc0928b49af1cb29aadb40f3faad683b4532))
+* **deps-dev:** bump @anthropic-ai/claude-code from 2.1.332 to 2.1.336 in /vendor/pins/claude ([#615](https://github.com/viamin/agent-harness/issues/615)) ([e94e5eb](https://github.com/viamin/agent-harness/commit/e94e5ebde048a56f0e3a74bf0a3bfabb31800877))
+* **deps-dev:** bump @kilocode/cli from 7.8.31 to 7.8.36 in /vendor/pins/kilocode ([#592](https://github.com/viamin/agent-harness/issues/592)) ([b6a3d2d](https://github.com/viamin/agent-harness/commit/b6a3d2d2bd4edbe6b638f9efbe6f87df87ff2791))
+* **deps-dev:** bump @kilocode/cli from 7.8.36 to 7.8.40 in /vendor/pins/kilocode ([#616](https://github.com/viamin/agent-harness/issues/616)) ([a51ed27](https://github.com/viamin/agent-harness/commit/a51ed27721380c5c550ca6c6f286e3bd62f8bf89))
+* **deps-dev:** bump @oh-my-pi/pi-coding-agent from 19.0.1 to 19.2.1 in /vendor/pins/omp ([#589](https://github.com/viamin/agent-harness/issues/589)) ([2469b7e](https://github.com/viamin/agent-harness/commit/2469b7e58845b17ac18a03823bc1b5006512ec07))
+* **deps-dev:** bump @oh-my-pi/pi-coding-agent from 19.2.1 to 19.4.2 in /vendor/pins/omp ([#617](https://github.com/viamin/agent-harness/issues/617)) ([10fd52b](https://github.com/viamin/agent-harness/commit/10fd52b55fa94a829439554f417b745d0254ccbf))
+* Expose bounded typed failure metadata for unsuccessful Codex CLI text responses ([#606](https://github.com/viamin/agent-harness/issues/606)) ([d54ed30](https://github.com/viamin/agent-harness/commit/d54ed30f5e327a453c24a322177f8552c0c2ee03))
+* honor OpenCode text-only tool control ([#585](https://github.com/viamin/agent-harness/issues/585)) ([c688f40](https://github.com/viamin/agent-harness/commit/c688f4013e78e22ca0dfe614e813e576229c96a9))
+* **opencode:** deliver prompts through stdin ([#608](https://github.com/viamin/agent-harness/issues/608)) ([9459ed0](https://github.com/viamin/agent-harness/commit/9459ed094478b6b3a401bdfd36ed7577783ecb33))
+* **opencode:** probe GLM provider state and expose bounded smoke failure diagnostics ([#601](https://github.com/viamin/agent-harness/issues/601)) ([52822cd](https://github.com/viamin/agent-harness/commit/52822cd3904f48458e87d02e8a4b5998640af078))
+* **opencode:** retain sanitized structured MiniMax preflight failure diagnostics ([#597](https://github.com/viamin/agent-harness/issues/597)) ([c049fe0](https://github.com/viamin/agent-harness/commit/c049fe0a281a1bc3384e5af65caf518a4c0bfed0))
+
+
+### Dependencies
+
+* **deps-dev:** bump webmock ([#588](https://github.com/viamin/agent-harness/issues/588)) ([5af0dbb](https://github.com/viamin/agent-harness/commit/5af0dbbe241ac8551ef6d325caf8445ae952e3bb))
+* **deps-dev:** update webmock requirement from ~&gt; 3.0 to ~&gt; 4.1 ([#614](https://github.com/viamin/agent-harness/issues/614)) ([bbd9803](https://github.com/viamin/agent-harness/commit/bbd9803d9e50fd6d72caa1924e07100320a67a9d))
+
 ## [0.46.9](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.8...agent-harness/v0.46.9) (2026-11-23)
 
 
