@@ -12,7 +12,7 @@ module AgentHarness
     class Opencode < Base
       CLI_PACKAGE = "opencode-ai"
       TEXT_AGENT = "agent-harness-text"
-      SUPPORTED_CLI_VERSION = "1.19.5"
+      SUPPORTED_CLI_VERSION = "1.19.6"
       SUPPORTED_CLI_REQUIREMENT = Gem::Requirement.new(">= #{SUPPORTED_CLI_VERSION}", "< 2.0.0").freeze
       INSTALL_COMMAND_PREFIX = ["npm", "install", "-g", "--ignore-scripts"].freeze
       # Allowlist of external_directory patterns auto-approved in
