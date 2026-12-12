@@ -119,7 +119,7 @@ module AgentHarness
         end
 
         # Warn when tools option is passed to a provider that doesn't support it
-        if options[:tools] && !supports_tool_control?
+        if options[:tools] && !supports_tool_control_option?(options[:tools])
           log_debug("tools_option_unsupported",
             provider: self.class.provider_name,
             tools: options[:tools])
@@ -164,6 +164,7 @@ module AgentHarness
           timeout: timeout,
           env: build_env(options),
           preparation: preparation,
+          stdin_data: prompt_stdin_data(prompt, options),
           **exec_opts
         )
         duration = Time.now - start_time
@@ -216,7 +217,7 @@ module AgentHarness
           options = options.except(:mode).merge(tools: :none)
         end
 
-        if options[:tools] && !supports_tool_control?
+        if options[:tools] && !supports_tool_control_option?(options[:tools])
           log_debug("tools_option_unsupported",
             provider: self.class.provider_name,
             tools: options[:tools])
@@ -240,11 +241,14 @@ module AgentHarness
         options = normalize_mcp_servers(options)
         validate_mcp_servers!(options[:mcp_servers]) if options[:mcp_servers]&.any?
 
-        {
+        plan = {
           command: build_command(prompt, options),
           env: build_env(options),
           preparation: build_execution_preparation(options)
         }
+        stdin_data = prompt_stdin_data(prompt, options)
+        plan[:stdin_data] = stdin_data unless stdin_data.nil?
+        plan
       rescue ExtensionCompatibilityError, ConfigurationError, McpConfigurationError, McpUnsupportedError,
         McpTransportUnsupportedError
         raise
@@ -1041,6 +1045,14 @@ module AgentHarness
           "Injected executor #{@executor.class}#execute must accept the preparation: keyword argument",
           original_error: e
         )
+      end
+
+      def prompt_stdin_data(_prompt, _options)
+        nil
+      end
+
+      def supports_tool_control_option?(_tools)
+        supports_tool_control?
       end
 
       def track_tokens(response)

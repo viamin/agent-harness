@@ -529,7 +529,22 @@ RSpec.describe AgentHarness::Providers::Opencode do
       it "treats a flag-shaped prompt as literal text" do
         plan = provider.plan_execution(prompt: "--agent=build", tools: :none)
 
-        expect(plan.fetch(:command).last(2)).to eq(["--", "--agent=build"])
+        expect(plan.fetch(:command)).not_to include("--agent=build")
+        expect(plan.fetch(:stdin_data)).to eq("--agent=build")
+      end
+
+      it "warns when a tool allow-list cannot be enforced" do
+        logger = instance_double(Logger, debug: nil, warn: nil)
+        provider = described_class.new(logger: logger, executor: mock_executor)
+        allow(mock_executor).to receive(:execute).and_return(
+          AgentHarness::CommandExecutor::Result.new(stdout: "response", stderr: "", exit_code: 0, duration: 1.0)
+        )
+
+        provider.send_message(prompt: "Hello", tools: [:read_file])
+
+        expect(logger).to have_received(:warn).with(
+          "[AgentHarness::opencode] tools option is not supported by this provider and will be ignored"
+        )
       end
 
       it "materializes a text-only config without a runtime override" do
@@ -556,8 +571,8 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run", "--", "Hello"],
-          anything
+          ["opencode", "run"],
+          hash_including(stdin_data: "Hello")
         )
 
         provider.send_message(prompt: "Hello")
@@ -578,8 +593,8 @@ RSpec.describe AgentHarness::Providers::Opencode do
         allow(described_class).to receive(:installation_contract).and_return(contract)
 
         expect(mock_executor).to receive(:execute).with(
-          [binary, "run", "--", "Hello"],
-          anything
+          [binary, "run"],
+          hash_including(stdin_data: "Hello")
         )
 
         provider.send_message(prompt: "Hello")
@@ -684,7 +699,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run", "--", "Hello"],
+          ["opencode", "run"],
           hash_including(
             preparation: have_attributes(
               file_writes: [
@@ -730,7 +745,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run", "--", "Hello"],
+          ["opencode", "run"],
           hash_including(
             preparation: have_attributes(
               file_writes: [
@@ -763,7 +778,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run", "--", "Hello"],
+            ["opencode", "run"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -800,7 +815,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run", "--", "Hello"],
+            ["opencode", "run"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -852,7 +867,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run", "--", "Hello"],
+            ["opencode", "run"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -905,6 +920,10 @@ RSpec.describe AgentHarness::Providers::Opencode do
     end
 
     describe "#execution_semantics" do
+      it "reports stdin prompt delivery" do
+        expect(provider.execution_semantics[:prompt_delivery]).to eq(:stdin)
+      end
+
       it "reports uses_subcommand as true" do
         expect(provider.execution_semantics[:uses_subcommand]).to be true
       end
