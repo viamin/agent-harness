@@ -381,6 +381,8 @@ module AgentHarness
 
     # Exchange a stored refresh token for a fresh access token
     # @param provider_name [Symbol] the provider name
+    # @param options [Hash] provider-specific renewal options
+    # @option options [Numeric] :timeout finite network timeout in seconds (Claude: 10 by default, maximum 60)
     # @return [Hash] credential in claudeAiOauth shape
     # @raise [UnsupportedAuthFlowError] if provider doesn't support token exchange
     # @raise [AuthenticationError] if refresh material is missing or unrecoverable

@@ -683,7 +683,8 @@ module AgentHarness
       end
 
       def validate_claude_refresh_timeout!(timeout)
-        valid = timeout.is_a?(Numeric) && (!timeout.respond_to?(:finite?) || timeout.finite?)
+        valid = timeout.is_a?(Numeric) && !timeout.is_a?(Complex) &&
+          (!timeout.respond_to?(:finite?) || timeout.finite?)
         return if valid && timeout.positive? && timeout <= 60
 
         raise ArgumentError, "timeout must be greater than zero and at most 60 seconds"

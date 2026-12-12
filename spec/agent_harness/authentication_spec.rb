@@ -1007,7 +1007,7 @@ RSpec.describe AgentHarness::Authentication do
       it "exchanges refresh token and returns claudeAiOauth shape" do
         stub_token_endpoint(status: 200, body: token_response)
 
-        result = described_class.exchange_refresh_token(:claude)
+        result = AgentHarness.exchange_refresh_token(:claude)
 
         expect(result).to have_key(:claudeAiOauth)
         oauth = result[:claudeAiOauth]
@@ -1019,7 +1019,7 @@ RSpec.describe AgentHarness::Authentication do
       it "persists the rotated tokens to the credentials file" do
         stub_token_endpoint(status: 200, body: token_response)
 
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
 
         credentials = JSON.parse(File.read(credentials_path))
         expect(credentials["claudeAiOauth"]["accessToken"]).to eq("fresh-access-token")
@@ -1031,7 +1031,7 @@ RSpec.describe AgentHarness::Authentication do
         stub_token_endpoint(status: 200, body: token_response)
 
         before_exchange = Time.now
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
 
         credentials = JSON.parse(File.read(credentials_path))
         expires_at = Time.parse(credentials["expiresAt"])
@@ -1041,7 +1041,32 @@ RSpec.describe AgentHarness::Authentication do
       it "works with the :anthropic alias" do
         stub_token_endpoint(status: 200, body: token_response)
 
-        result = described_class.exchange_refresh_token(:anthropic)
+        result = AgentHarness.exchange_refresh_token(:anthropic)
+        expect(result[:claudeAiOauth][:accessToken]).to eq("fresh-access-token")
+      end
+
+      it "rejects non-positive or unbounded network deadlines before renewal" do
+        original = File.binread(credentials_path)
+        expect(Net::HTTP).not_to receive(:new)
+
+        aggregate_failures do
+          [0, -1, 61, Float::INFINITY, Float::NAN, Complex(1, 0), nil, "60"].each do |timeout|
+            expect { AgentHarness.exchange_refresh_token(:claude, timeout: timeout) }
+              .to raise_error(ArgumentError, "timeout must be greater than zero and at most 60 seconds")
+          end
+        end
+
+        expect(File.binread(credentials_path)).to eq(original)
+      end
+
+      it "accepts the maximum supported deadline and forwards it to the provider request" do
+        http = stub_token_endpoint(status: 200, body: token_response)
+
+        expect(http).to receive(:open_timeout=).with(60)
+        expect(http).to receive(:read_timeout=).with(60)
+
+        result = AgentHarness.exchange_refresh_token(:claude, timeout: 60)
+
         expect(result[:claudeAiOauth][:accessToken]).to eq("fresh-access-token")
       end
 
@@ -1059,7 +1084,7 @@ RSpec.describe AgentHarness::Authentication do
           response
         end
 
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
       end
 
       it "preserves existing credentials fields" do
@@ -1071,7 +1096,7 @@ RSpec.describe AgentHarness::Authentication do
 
         stub_token_endpoint(status: 200, body: token_response)
 
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
 
         updated = JSON.parse(File.read(credentials_path))
         expect(updated["custom_field"]).to eq("preserved")
@@ -1084,7 +1109,7 @@ RSpec.describe AgentHarness::Authentication do
       it "sets restrictive file permissions on credentials file" do
         stub_token_endpoint(status: 200, body: token_response)
 
-        described_class.exchange_refresh_token(:claude)
+        AgentHarness.exchange_refresh_token(:claude)
 
         mode = File.stat(credentials_path).mode & 0o777
         expect(mode).to eq(0o600)
@@ -1099,7 +1124,7 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "raises AuthenticationError" do
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError, /No refresh token found/)
       end
     end
@@ -1112,14 +1137,14 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "raises AuthenticationError" do
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError, /No refresh token found/)
       end
     end
 
     context "when no credentials file exists" do
       it "raises AuthenticationError" do
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError, /No refresh token found/)
       end
     end
@@ -1132,17 +1157,19 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "raises AuthenticationError mentioning refresh_token_reused" do
+        original = File.binread(credentials_path)
         stub_token_endpoint(status: 400, body: {
           "error" => "refresh_token_reused",
           "error_description" => "The refresh token has already been used"
         })
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError) { |error|
             expect(error.error_code).to eq(:refresh_token_reused)
             expect(error.retryable).to be(false)
             expect(error.message).not_to include("already-used-token", "The refresh token has already been used")
           }
+        expect(File.binread(credentials_path)).to eq(original)
       end
 
       it "raises AuthenticationError when code field contains refresh_token_reused" do
@@ -1151,7 +1178,7 @@ RSpec.describe AgentHarness::Authentication do
           "message" => "Token was already consumed"
         })
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError) { |error|
             expect(error.error_code).to eq(:refresh_token_reused)
           }
@@ -1160,7 +1187,7 @@ RSpec.describe AgentHarness::Authentication do
       it "classifies a revoked refresh token as unrecoverable" do
         stub_token_endpoint(status: 400, body: {"error" => "refresh_token_revoked"})
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError) { |error|
             expect(error.error_code).to eq(:refresh_token_revoked)
             expect(error.retryable).to be(false)
@@ -1176,18 +1203,20 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "classifies invalid_grant without exposing the provider response" do
+        original = File.binread(credentials_path)
         stub_token_endpoint(status: 401, body: {
           "error" => "invalid_grant",
           "error_description" => "Refresh token expired"
         })
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::AuthenticationError) { |error|
             expect(error.error_code).to eq(:invalid_refresh_token)
             expect(error.retryable).to be(false)
             expect(error.context).to eq(status: 401)
             expect(error.message).not_to include("Refresh token expired", "some-refresh-token")
           }
+        expect(File.binread(credentials_path)).to eq(original)
       end
 
       it "preserves credentials for an ambiguous provider rejection" do
@@ -1197,7 +1226,7 @@ RSpec.describe AgentHarness::Authentication do
           "error_description" => "provider configuration detail"
         })
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:credential_refresh)
             expect(error.error_code).to eq(:provider_rejected)
@@ -1212,7 +1241,7 @@ RSpec.describe AgentHarness::Authentication do
         original = File.binread(credentials_path)
         stub_token_endpoint(status: 408, body: {"message" => "provider timeout detail"})
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:transport)
             expect(error.error_code).to eq(:timeout)
@@ -1224,27 +1253,30 @@ RSpec.describe AgentHarness::Authentication do
       end
 
       it "classifies throttling with safe retry metadata" do
+        original = File.binread(credentials_path)
         stub_token_endpoint(
           status: 429,
           body: {"message" => "secret provider response"},
           headers: {"Retry-After" => "7"}
         )
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:rate_limited)
             expect(error.error_code).to eq(:throttled)
             expect(error.retryable).to be(true)
             expect(error.retry_after).to eq(7)
+            expect(error.context).to eq(status: 429)
             expect(error.message).not_to include("secret provider response", "some-refresh-token")
           }
+        expect(File.binread(credentials_path)).to eq(original)
       end
 
       it "classifies service failures and preserves canonical credentials" do
         original = File.binread(credentials_path)
         stub_token_endpoint(status: 503, body: {"message" => "upstream internals"})
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:service_unavailable)
             expect(error.error_code).to eq(:provider_unavailable)
@@ -1257,7 +1289,7 @@ RSpec.describe AgentHarness::Authentication do
       it "classifies a service failure with a non-object body" do
         stub_token_endpoint(status: 503, body: [])
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_code).to eq(:provider_unavailable)
             expect(error.context).to eq(status: 503)
@@ -1273,7 +1305,7 @@ RSpec.describe AgentHarness::Authentication do
         allow(http).to receive(:read_timeout=)
         allow(http).to receive(:request).and_raise(Net::ReadTimeout.new("token-bearing native detail"))
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:transport)
             expect(error.error_code).to eq(:timeout)
@@ -1295,7 +1327,7 @@ RSpec.describe AgentHarness::Authentication do
         allow(http).to receive(:request)
           .and_raise(OpenSSL::SSL::SSLError, "certificate detail with some-refresh-token")
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:transport)
             expect(error.error_code).to eq(:transport_failure)
@@ -1319,7 +1351,7 @@ RSpec.describe AgentHarness::Authentication do
           allow(http).to receive(:request)
             .and_raise(error_class, "malformed line with some-refresh-token")
 
-          expect { described_class.exchange_refresh_token(:claude) }
+          expect { AgentHarness.exchange_refresh_token(:claude) }
             .to raise_error(AgentHarness::CredentialRefreshError) { |error|
               expect(error.error_category).to eq(:transport)
               expect(error.error_code).to eq(:transport_failure)
@@ -1337,7 +1369,7 @@ RSpec.describe AgentHarness::Authentication do
         original = File.binread(credentials_path)
         stub_token_endpoint(status: 200, body: {"access_token" => "provider-access-secret"})
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:malformed_response)
             expect(error.error_code).to eq(:malformed_token_response)
@@ -1350,7 +1382,7 @@ RSpec.describe AgentHarness::Authentication do
       it "classifies a non-object successful result as malformed" do
         stub_token_endpoint(status: 200, body: [])
 
-        expect { described_class.exchange_refresh_token(:claude) }
+        expect { AgentHarness.exchange_refresh_token(:claude) }
           .to raise_error(AgentHarness::CredentialRefreshError) { |error|
             expect(error.error_category).to eq(:malformed_response)
             expect(error.error_code).to eq(:malformed_token_response)
@@ -1360,14 +1392,14 @@ RSpec.describe AgentHarness::Authentication do
 
     context "for API key provider" do
       it "raises UnsupportedAuthFlowError" do
-        expect { described_class.exchange_refresh_token(:aider) }
+        expect { AgentHarness.exchange_refresh_token(:aider) }
           .to raise_error(AgentHarness::UnsupportedAuthFlowError, /api_key auth/)
       end
     end
 
     context "for OAuth provider without exchange support" do
       it "raises UnsupportedAuthFlowError" do
-        expect { described_class.exchange_refresh_token(:cursor) }
+        expect { AgentHarness.exchange_refresh_token(:cursor) }
           .to raise_error(AgentHarness::UnsupportedAuthFlowError) { |error|
             expect(error.error_category).to eq(:unsupported)
             expect(error.error_code).to eq(:unsupported_capability)
