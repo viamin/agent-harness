@@ -2357,7 +2357,8 @@ module AgentHarness
         output_value = parse_token_count(usage["output_tokens"])
         total_value = parse_token_count(usage["total_tokens"])
 
-        input = (input_value || 0) + (cached_input_value || 0)
+        # Codex includes cached input in input_tokens; some reports only provide the cached count.
+        input = input_value || cached_input_value || 0
         output = output_value || 0
         total = total_value || (input + output)
 

@@ -249,11 +249,11 @@ RSpec.describe AgentHarness::Providers::Codex do
       )
     end
 
-    it "classifies turn.completed events with token usage" do
+    it "classifies turn.completed events without double-counting cached input" do
       line = JSON.generate({
         "type" => "turn.completed",
         "turn" => 3,
-        "usage" => {"input_tokens" => 12, "output_tokens" => 5}
+        "usage" => {"input_tokens" => 12, "cached_input_tokens" => 8, "output_tokens" => 5}
       })
 
       expect(described_class.parse_streaming_event(line)).to eq(
@@ -374,7 +374,7 @@ RSpec.describe AgentHarness::Providers::Codex do
       )
     end
 
-    it "classifies wrapped token_count payloads as token usage" do
+    it "classifies wrapped token_count payloads as token usage without double-counting cached input" do
       line = JSON.generate({
         "type" => "event_msg",
         "payload" => {
@@ -383,6 +383,7 @@ RSpec.describe AgentHarness::Providers::Codex do
           "info" => {
             "last_token_usage" => {
               "input_tokens" => 9,
+              "cached_input_tokens" => 6,
               "output_tokens" => 4
             }
           }
@@ -397,6 +398,25 @@ RSpec.describe AgentHarness::Providers::Codex do
           raw_event: JSON.parse(line)
         )
       )
+    end
+
+    it "uses cumulative wrapped usage when a per-turn count is absent" do
+      line = JSON.generate({
+        "type" => "event_msg",
+        "payload" => {
+          "type" => "token_count",
+          "info" => {
+            "total_token_usage" => {
+              "input_tokens" => 100,
+              "cached_input_tokens" => 80,
+              "output_tokens" => 5,
+              "total_tokens" => 105
+            }
+          }
+        }
+      })
+
+      expect(described_class.parse_streaming_event(line).tokens).to eq({input: 100, output: 5, total: 105})
     end
   end
 
@@ -3437,7 +3457,7 @@ RSpec.describe AgentHarness::Providers::Codex do
 
           response = provider.send_message(prompt: "Hello")
           expect(response.output).to eq("wrapped output")
-          expect(response.tokens).to eq({input: 72, output: 7, total: 79})
+          expect(response.tokens).to eq({input: 42, output: 7, total: 49})
         end
 
         it "prefers per-turn wrapped usage over mismatched cumulative session totals" do
@@ -4165,10 +4185,10 @@ RSpec.describe AgentHarness::Providers::Codex do
 
           response = provider.send_message(prompt: "Hello")
           expect(response.output).to eq("Hello!")
-          expect(response.tokens).to eq({input: 150, output: 25, total: 175})
-          expect(response.input_tokens).to eq(150)
+          expect(response.tokens).to eq({input: 100, output: 25, total: 125})
+          expect(response.input_tokens).to eq(100)
           expect(response.output_tokens).to eq(25)
-          expect(response.total_tokens).to eq(175)
+          expect(response.total_tokens).to eq(125)
         end
 
         it "appends text across multiple message.delta events" do
@@ -4683,6 +4703,7 @@ RSpec.describe AgentHarness::Providers::Codex do
                 "info" => {
                   "last_token_usage" => {
                     "input_tokens" => 50,
+                    "cached_input_tokens" => 30,
                     "output_tokens" => 10
                   }
                 }
