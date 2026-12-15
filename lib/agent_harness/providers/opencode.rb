@@ -215,7 +215,7 @@ module AgentHarness
           tool_use: false,
           json_mode: false,
           mcp: false,
-          dangerous_mode: false,
+          dangerous_mode: !!config.externally_sandboxed,
           privacy_routing: {
             provider: "openrouter",
             policies: {zdr: [true], data_collection: ["deny"]}
@@ -346,6 +346,8 @@ module AgentHarness
           env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
           env["OPENCODE_CONFIG_CONTENT"] = serialize_opencode_config(execution_config(options))
           env["OPENCODE_PERMISSION"] = nil
+        elsif sandboxed_unattended?(options)
+          env["OPENCODE_PERMISSION"] = JSON.generate(execution_config(options).fetch("permission"))
         end
         env
       end
@@ -353,7 +355,7 @@ module AgentHarness
       def build_execution_preparation(options)
         runtime = options[:provider_runtime]
         text_only = options[:tools] == :none
-        return nil unless runtime || text_only
+        return nil unless runtime || text_only || sandboxed_unattended?(options)
 
         config_payload = execution_config(options)
         return nil unless config_payload
@@ -382,8 +384,18 @@ module AgentHarness
       def execution_config(options)
         runtime = options[:provider_runtime]
         payload = runtime ? opencode_config_payload(runtime) : {}
+        if sandboxed_unattended?(options)
+          extras = runtime&.metadata&.then { |metadata| metadata[:config] || metadata["config"] } || {}
+          unless extras.key?(:permission) || extras.key?("permission")
+            payload["permission"] = {"*" => "allow"}
+          end
+        end
         apply_text_request_config!(payload, options.fetch(:opencode_text_agent)) if options[:tools] == :none
         payload
+      end
+
+      def sandboxed_unattended?(options)
+        options[:dangerous_mode] && config.externally_sandboxed
       end
 
       def apply_text_request_config!(payload, agent_name)
