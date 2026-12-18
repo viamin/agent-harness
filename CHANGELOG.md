@@ -18,6 +18,48 @@
 
 * close the RDR-072 upstream epic from #437's retained-scope evidence while keeping unpublished capabilities and downstream adoption behind their explicit release and integration gates ([#430](https://github.com/viamin/agent-harness/issues/430)).
 
+## [0.46.9](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.8...agent-harness/v0.46.9) (2026-11-23)
+
+
+### Bug Fixes
+
+* **deps-dev:** bump @oh-my-pi/pi-coding-agent from 18.19.0 to 19.0.1 in /vendor/pins/omp ([#577](https://github.com/viamin/agent-harness/issues/577)) ([544c6c1](https://github.com/viamin/agent-harness/commit/544c6c1357ff70c8951b7de8f1700d22c2fa030a))
+
+## [0.46.8](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.7...agent-harness/v0.46.8) (2026-11-22)
+
+
+### Bug Fixes
+
+* **deps-dev:** bump opencode-ai from 1.19.5 to 1.19.6 in /vendor/pins/opencode ([#576](https://github.com/viamin/agent-harness/issues/576)) ([5683ac0](https://github.com/viamin/agent-harness/commit/5683ac07a69079f60c6f07418cfcb11dbb555cd9))
+
+## [0.46.7](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.6...agent-harness/v0.46.7) (2026-11-22)
+
+
+### Bug Fixes
+
+* **deps-dev:** bump bun from 1.4.4 to 1.4.5 in /vendor/pins/omp ([#575](https://github.com/viamin/agent-harness/issues/575)) ([6fb068e](https://github.com/viamin/agent-harness/commit/6fb068ec012bde90585abf922a50a3046092f39b))
+
+## [0.46.6](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.5...agent-harness/v0.46.6) (2026-11-22)
+
+
+### Bug Fixes
+
+* **deps-dev:** bump @anthropic-ai/claude-code from 2.1.323 to 2.1.329 in /vendor/pins/claude ([#574](https://github.com/viamin/agent-harness/issues/574)) ([dd5ecb6](https://github.com/viamin/agent-harness/commit/dd5ecb62e5cdae56a679a9d81feca61de16ad8ba))
+
+## [0.46.5](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.4...agent-harness/v0.46.5) (2026-11-22)
+
+
+### Bug Fixes
+
+* **deps-dev:** bump @kilocode/cli from 7.8.27 to 7.8.31 in /vendor/pins/kilocode ([#573](https://github.com/viamin/agent-harness/issues/573)) ([534bb37](https://github.com/viamin/agent-harness/commit/534bb37e50b09c7d6fa834148488f3e3d743addc))
+
+## [0.46.4](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.3...agent-harness/v0.46.4) (2026-11-22)
+
+
+### Dependencies
+
+* **deps:** bump the minor-updates group with 2 updates ([#572](https://github.com/viamin/agent-harness/issues/572)) ([f4768db](https://github.com/viamin/agent-harness/commit/f4768dbec7e968c20370424a27760eb6e860df25))
+
 ## [0.46.3](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.2...agent-harness/v0.46.3) (2026-11-22)
 
 

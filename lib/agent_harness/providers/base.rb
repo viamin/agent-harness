@@ -198,7 +198,7 @@ module AgentHarness
 
         response
       rescue ExtensionCompatibilityError, ConfigurationError, McpConfigurationError, McpUnsupportedError,
-        McpTransportUnsupportedError
+        McpTransportUnsupportedError, UnsupportedInputTransportError, CancelledError
         raise
       rescue => e
         handle_error(e, prompt: prompt, options: options)
@@ -208,7 +208,7 @@ module AgentHarness
       #
       # @param prompt [String] the prompt to send
       # @param options [Hash] additional options
-      # @return [Hash] with :command, :env, and :preparation keys
+      # @return [Hash] with :command, :env, :preparation, and optional :stdin_data keys
       def plan_execution(prompt:, **options)
         log_debug("plan_execution_start", prompt_length: prompt.length, options: options.keys)
 
@@ -250,7 +250,7 @@ module AgentHarness
         plan[:stdin_data] = stdin_data unless stdin_data.nil?
         plan
       rescue ExtensionCompatibilityError, ConfigurationError, McpConfigurationError, McpUnsupportedError,
-        McpTransportUnsupportedError
+        McpTransportUnsupportedError, UnsupportedInputTransportError
         raise
       rescue => e
         handle_error(e, prompt: prompt, options: options)
@@ -1022,6 +1022,7 @@ module AgentHarness
           on_stdout_chunk: options[:on_stdout_chunk],
           on_stderr_chunk: options[:on_stderr_chunk],
           on_heartbeat: options[:on_heartbeat],
+          cancellation: options[:cancellation],
           observer: options[:execution_observer] || options[:observer]
         }.reject { |_, value| value.nil? }
 
@@ -1039,6 +1040,14 @@ module AgentHarness
       rescue ArgumentError => e
         unknown_keyword_message = e.message
         raise unless unknown_keyword_message.start_with?("unknown keyword", "unknown keywords")
+        if !stdin_data.nil? && unknown_keyword_message.include?(":stdin_data")
+          raise UnsupportedInputTransportError.new(
+            "Injected executor #{@executor.class}#execute does not support the stdin_data: input transport required by #{self.class.provider_name}",
+            provider: self.class.provider_name,
+            transport: :stdin,
+            original_error: e
+          )
+        end
         raise unless unknown_keyword_message.include?(":preparation")
 
         raise ProviderError.new(

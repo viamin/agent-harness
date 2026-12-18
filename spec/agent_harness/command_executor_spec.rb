@@ -155,6 +155,50 @@ RSpec.describe AgentHarness::CommandExecutor do
         expect(elapsed).to be < 3
       end
 
+      it "honors cancellation while draining descendant-held pipes" do
+        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        cancellation = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at >= 0.1 }
+
+        expect {
+          executor.execute(
+            ["sh", "-c", "sleep 10 & exit 0"],
+            cancellation: cancellation,
+            timeout: 5
+          )
+        }.to raise_error(AgentHarness::CancelledError)
+
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        expect(elapsed).to be < 3
+      end
+
+      it "terminates the child before re-raising cancellation predicate errors" do
+        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        cancellation = -> { raise "cancellation source failed" }
+
+        expect {
+          executor.execute(["ruby", "-e", "sleep 10"], cancellation: cancellation)
+        }.to raise_error(RuntimeError, "cancellation source failed")
+
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        expect(elapsed).to be < 3
+      end
+
+      it "polls cancellation when heartbeats are disabled" do
+        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        cancellation = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at >= 0.1 }
+
+        expect {
+          executor.execute(
+            ["ruby", "-e", "sleep 10"],
+            heartbeat_interval: nil,
+            cancellation: cancellation
+          )
+        }.to raise_error(AgentHarness::CancelledError)
+
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        expect(elapsed).to be < 3
+      end
+
       it "enforces idle timeout during post-exit drain of descendant-held pipes" do
         stdin = instance_double(IO, close: nil, closed?: false)
         stdout_io = instance_double(IO, close: nil)
@@ -456,6 +500,19 @@ RSpec.describe AgentHarness::CommandExecutor do
             heartbeat_interval: 1
           )
         }.to raise_error(ArgumentError, /does not support idle timeouts or heartbeats/)
+      end
+
+      it "polls cancellation while buffered reads are blocked" do
+        started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        cancellation = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at >= 0.1 }
+        allow(executor).to receive(:selectable_streams?).and_return(false)
+
+        expect {
+          executor.execute(["ruby", "-e", "sleep 10"], cancellation: cancellation)
+        }.to raise_error(AgentHarness::CancelledError)
+
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+        expect(elapsed).to be < 3
       end
     end
 

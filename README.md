@@ -712,6 +712,11 @@ AgentHarness.token_tracker.summary
 
 ## Error Handling
 
+Claude OAuth renewal exposes stable retry/re-login classifications without
+including provider response bodies or credential contents. See
+[Claude OAuth credential renewal](docs/claude-oauth-renewal.md) for the public
+error categories, codes, retry metadata, and bounded timeout contract.
+
 ```ruby
 begin
   response = AgentHarness.send_message("Hello")
@@ -745,6 +750,9 @@ AgentHarness::ErrorTaxonomy.action_for(category)
 ```
 
 ## Authentication Management
+
+Claude OAuth renewal exposes safe retry/re-login classifications without raw
+provider responses; see [Claude OAuth credential renewal](docs/claude-oauth-renewal.md).
 
 AgentHarness can detect authentication failures and manage credentials for CLI agents.
 

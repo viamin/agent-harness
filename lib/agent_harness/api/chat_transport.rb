@@ -517,11 +517,22 @@ module AgentHarness
 
       def self.payload(error, category, code, retryable)
         payload = {category: category, code: code, retryable: retryable, message: safe_message(error, category, code)}
+        http_status = http_status(error)
+        payload[:http_status] = http_status if http_status
         retry_after = retry_after_seconds(error)
         payload[:retry_after_seconds] = retry_after if retry_after
         payload
       end
       private_class_method :payload
+
+      def self.http_status(error)
+        return unless error.respond_to?(:response) && error.response
+
+        value = error.response.respond_to?(:status) ? error.response.status : error.response[:status]
+        status = Integer(value, exception: false)
+        status if status&.between?(100, 599)
+      end
+      private_class_method :http_status
 
       def self.retry_after_seconds(error)
         return unless error.respond_to?(:response) && error.response

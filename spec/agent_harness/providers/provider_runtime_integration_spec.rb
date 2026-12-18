@@ -333,10 +333,13 @@ RSpec.describe "ProviderRuntime integration" do
 
       expect(mock_executor).to receive(:execute).with(
         ["opencode", "run"],
-        hash_including(env: hash_including(
-          "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1",
-          "OPENROUTER_API_KEY" => "sk-or-123"
-        ), stdin_data: "Write tests")
+        hash_including(
+          env: hash_including(
+            "OPENAI_BASE_URL" => "https://openrouter.ai/api/v1",
+            "OPENROUTER_API_KEY" => "sk-or-123"
+          ),
+          stdin_data: "Write tests"
+        )
       ).and_return(success_result)
 
       response = provider.send_message(prompt: "Write tests", provider_runtime: runtime)
