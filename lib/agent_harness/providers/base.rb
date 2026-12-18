@@ -119,7 +119,7 @@ module AgentHarness
         end
 
         # Warn when tools option is passed to a provider that doesn't support it
-        if options[:tools] && !supports_tool_control?
+        if options[:tools] && !supports_tool_control_option?(options[:tools])
           log_debug("tools_option_unsupported",
             provider: self.class.provider_name,
             tools: options[:tools])
@@ -217,7 +217,7 @@ module AgentHarness
           options = options.except(:mode).merge(tools: :none)
         end
 
-        if options[:tools] && !supports_tool_control?
+        if options[:tools] && !supports_tool_control_option?(options[:tools])
           log_debug("tools_option_unsupported",
             provider: self.class.provider_name,
             tools: options[:tools])
@@ -1058,6 +1058,10 @@ module AgentHarness
 
       def prompt_stdin_data(_prompt, _options)
         nil
+      end
+
+      def supports_tool_control_option?(_tools)
+        supports_tool_control?
       end
 
       def track_tokens(response)

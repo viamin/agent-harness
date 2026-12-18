@@ -338,6 +338,10 @@ module AgentHarness
         prompt
       end
 
+      def supports_tool_control_option?(tools)
+        tools == :none
+      end
+
       def build_env(options)
         env = super
         runtime = options[:provider_runtime]
