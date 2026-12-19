@@ -3,6 +3,7 @@
 require "json"
 require "securerandom"
 require "shellwords"
+require_relative "opencode/json_event_parser"
 
 module AgentHarness
   module Providers
@@ -267,7 +268,11 @@ module AgentHarness
       def execution_semantics
         {
           prompt_delivery: :stdin,
-          output_format: :text,
+          # CLI JSON event transport (`opencode run --format json`), distinct
+          # from the provider's structured-answer capability (#capabilities
+          # json_mode): the CLI emits structured events on stdout while the
+          # underlying model API contract is unchanged.
+          output_format: :json,
           sandbox_aware: false,
           uses_subcommand: true,
           non_interactive_flag: nil,
@@ -316,8 +321,30 @@ module AgentHarness
 
       protected
 
+      # Parses the JSONL event envelope written by `opencode run --format
+      # json`. Assistant text comes from `text` events; usage is summed per
+      # deduplicated `step_finish` part (a re-emitted terminal aggregate
+      # counts once); structured `error` events and nonzero-exit stream
+      # errors are preserved. Usage stays unknown (nil) when no step
+      # reports tokens.
+      def parse_response(result, duration:)
+        legitimate = execution_semantics[:legitimate_exit_codes] || [0]
+        parsed = JsonEventParser.parse(result.stdout)
+
+        Response.new(
+          output: assistant_output(result, parsed),
+          exit_code: result.exit_code,
+          duration: duration,
+          provider: self.class.provider_name,
+          model: @config.model,
+          tokens: parsed.tokens,
+          error: response_error(result, parsed, legitimate),
+          metadata: response_metadata(parsed, legitimate)
+        )
+      end
+
       def build_command(_prompt, options)
-        cmd = [self.class.installation_contract[:binary_name], "run"]
+        cmd = [self.class.installation_contract[:binary_name], "run", "--format", "json"]
 
         runtime = options[:provider_runtime]
         if runtime
@@ -403,6 +430,46 @@ module AgentHarness
       end
 
       private
+
+      # The assistant text when the CLI wrote a JSON event envelope, the raw
+      # stdout otherwise (the CLI also runs without --format json).
+      def assistant_output(result, parsed)
+        return parsed.text unless parsed.text.nil?
+
+        parsed.envelope ? "" : result.stdout
+      end
+
+      def response_error(result, parsed, legitimate)
+        errors = parsed.errors.dup
+        unless legitimate.include?(result.exit_code)
+          errors << stream_error(result, errors.any?)
+        end
+        errors.compact.empty? ? nil : errors.compact.join("\n")
+      end
+
+      def stream_error(result, events_present)
+        # With structured event errors already captured, stdout only repeats
+        # the event envelope; keep stderr as the additional stream context.
+        streams = events_present ? [result.stderr] : [result.stderr, result.stdout]
+        combined = streams.map { |stream| stream.to_s.strip }.reject(&:empty?)
+        combined.empty? ? nil : combined.join("\n")
+      end
+
+      def response_metadata(parsed, legitimate)
+        metadata = {legitimate_exit_codes: legitimate}
+        metadata[:session_id] = parsed.session_id if parsed.session_id
+        metadata[:num_turns] = parsed.num_turns if parsed.num_turns&.positive?
+        merge_usage_metadata(metadata, parsed.usage)
+      end
+
+      def merge_usage_metadata(metadata, usage)
+        return metadata unless usage
+
+        metadata[:cache_read_tokens] = usage[:cache_read]
+        metadata[:cache_write_tokens] = usage[:cache_write]
+        metadata[:reasoning_tokens] = usage[:reasoning]
+        metadata
+      end
 
       def minimax_preflight?(runtime)
         runtime && runtime.api_provider.to_s.casecmp?("minimax")
