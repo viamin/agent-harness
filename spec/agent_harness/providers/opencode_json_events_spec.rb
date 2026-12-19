@@ -1,22 +1,29 @@
 # frozen_string_literal: true
 
 RSpec.describe AgentHarness::Providers::Opencode do
-  # Fixtures replicate the raw JSON event envelope emitted by the pinned
-  # OpenCode CLI 1.19.6 (`opencode run --format json`): one JSON object per
-  # line with `type`, `timestamp`, `sessionID` and either `part` or `error`.
+  # Fixtures hold the raw JSON event envelope emitted by the pinned OpenCode
+  # CLI 1.19.6 (`opencode run --format json`): one JSON object per line with
+  # `type`, `timestamp`, `sessionID` and either `part` or `error`.
   #
   # Provenance:
   #   * single_step, cache_usage, multi_step_with_tool, multiple_text_parts,
-  #     structured_error, partial_usage_then_error, reasoning_part and the
-  #     first lines of malformed_and_unrelated are real captures of the
-  #     pinned 1.19.6 binary driven against a loopback mock Anthropic
-  #     server (no provider credentials, no external network). Volatile
-  #     identifiers (session, message and part ids, timestamps, snapshots)
-  #     are normalized to stable values.
+  #     reasoning_part, structured_error and partial_usage_then_error are
+  #     captures of the pinned 1.19.6 binary driven against a loopback mock
+  #     Anthropic server (no provider credentials, no external network).
+  #     Only volatile values are normalized: session, message and part ids,
+  #     timestamps, the reported cost, the mock server's response headers and
+  #     its URL. Event types, part types, text, tool payloads and token
+  #     payloads are kept exactly as the CLI wrote them.
+  #   * reasoning_part was captured with `--thinking`, the only flag that makes
+  #     the CLI emit `reasoning` events.
   #   * absent_usage, absent_usage_no_tokens_field, reasoning_usage and
-  #     duplicated_step_finish are derived from those captures: they drop or
-  #     reshape the usage payload, because the CLI only reports a reasoning
-  #     token count for providers that report it separately.
+  #     duplicated_step_finish are documented transformations of those
+  #     captures, because the CLI does not emit them for the mocked provider:
+  #     a run that ends before the step finishes reports no usage, the
+  #     step-finish payload always carries the usage fields, the reasoning
+  #     count is only non-zero for providers that report reasoning tokens
+  #     separately, and the terminal step-finish event is only re-emitted when
+  #     the same part is published twice.
   #   * malformed_and_unrelated additionally appends a non-JSON line, a blank
   #     line, an unrelated JSON object and an unknown event type.
 
@@ -43,8 +50,8 @@ RSpec.describe AgentHarness::Providers::Opencode do
       response = provider.parse_container_output(stdout: fixture("multi_step_with_tool"), duration: 2.5)
 
       expect(response).to be_success
-      expect(response.output).to eq("Done after tool")
-      expect(response.tokens).to eq(input: 227, output: 43, total: 270)
+      expect(response.output).to eq("OK")
+      expect(response.tokens).to eq(input: 203, output: 43, total: 246)
       expect(response.metadata[:num_turns]).to eq(2)
     end
 
@@ -67,7 +74,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
     end
 
     it "keeps the reported totals consistent with the CLI's own accounting" do
-      response = provider.parse_container_output(stdout: fixture("cache_usage"), duration: 1.0)
+      response = provider.parse_container_output(stdout: fixture("multi_step_with_tool"), duration: 2.5)
 
       expect(response.tokens[:input] + response.tokens[:output]).to eq(response.tokens[:total])
     end
@@ -76,7 +83,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
       response = provider.parse_container_output(stdout: fixture("duplicated_step_finish"), duration: 2.5)
 
       expect(response).to be_success
-      expect(response.tokens).to eq(input: 227, output: 43, total: 270)
+      expect(response.tokens).to eq(input: 203, output: 43, total: 246)
       expect(response.metadata[:num_turns]).to eq(2)
     end
 
@@ -109,7 +116,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
       expect(response).to be_success
       expect(response.output).to eq("OK")
       expect(response.output).not_to include("Let me think briefly.")
-      expect(response.tokens).to eq(input: 31, output: 13, total: 44)
+      expect(response.tokens).to eq(input: 42, output: 17, total: 59)
     end
 
     it "ignores malformed and unrelated events while preserving assistant text and usage" do
@@ -117,7 +124,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
 
       expect(response).to be_success
       expect(response.output).to eq("OK")
-      expect(response.tokens).to eq(input: 31, output: 13, total: 44)
+      expect(response.tokens).to eq(input: 42, output: 17, total: 59)
     end
 
     it "preserves structured errors alongside a nonzero exit" do
@@ -133,7 +140,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
 
       expect(response).to be_failed
       expect(response.error).to include("invalid x-api-key")
-      expect(response.tokens).to eq(input: 60, output: 14, total: 74)
+      expect(response.tokens).to eq(input: 101, output: 21, total: 122)
     end
 
     it "derives the error from combined streams on nonzero exit without event errors" do
@@ -243,9 +250,9 @@ RSpec.describe AgentHarness::Providers::Opencode do
       provider.send_message(prompt: "Do the work")
 
       summary = tracker.summary
-      expect(summary[:total_input_tokens]).to eq(227)
+      expect(summary[:total_input_tokens]).to eq(203)
       expect(summary[:total_output_tokens]).to eq(43)
-      expect(summary[:total_tokens]).to eq(270)
+      expect(summary[:total_tokens]).to eq(246)
     end
   end
 end

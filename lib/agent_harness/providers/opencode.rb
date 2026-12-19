@@ -441,10 +441,9 @@ module AgentHarness
 
       def response_error(result, parsed, legitimate)
         errors = parsed.errors.dup
-        unless legitimate.include?(result.exit_code)
-          errors << stream_error(result, errors.any?)
-        end
-        errors.compact.empty? ? nil : errors.compact.join("\n")
+        errors << stream_error(result, errors.any?) unless legitimate.include?(result.exit_code)
+        messages = errors.compact
+        messages.empty? ? nil : messages.join("\n")
       end
 
       def stream_error(result, events_present)
@@ -458,6 +457,7 @@ module AgentHarness
       def response_metadata(parsed, legitimate)
         metadata = {legitimate_exit_codes: legitimate}
         metadata[:session_id] = parsed.session_id if parsed.session_id
+        # The number of steps the CLI reported as finished.
         metadata[:num_turns] = parsed.num_turns if parsed.num_turns&.positive?
         merge_usage_metadata(metadata, parsed.usage)
       end

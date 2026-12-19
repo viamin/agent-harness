@@ -6,15 +6,18 @@ require_relative "token_usage"
 module AgentHarness
   module Providers
     class Opencode < Base
-      # Reads the JSONL event envelope written by `opencode run --format
-      # json` (OpenCode CLI 1.19.x) into assistant text, per-step usage
-      # records and structured error messages.
+      # Reads the JSONL event envelope written by `opencode run --format json`
+      # (OpenCode CLI 1.19.x) into assistant text, per-step usage records and
+      # structured error messages.
       #
-      # Envelope (one JSON object per line): `type`, `timestamp`,
-      # `sessionID` and a `part` payload (`error` for failure events).
-      # The CLI emits a part once per update, so the same part id can
-      # appear more than once; the last usage-bearing occurrence of each
-      # part id wins, so a re-emitted terminal aggregate is counted once.
+      # The CLI writes one JSON object per line with `type`, `timestamp`,
+      # `sessionID` and a `part` payload (an `error` payload for failures).
+      # The event types are `step_start`, `text`, `reasoning`, `tool_use`,
+      # `step_finish` and `error`.
+      #
+      # The CLI emits an event per part update, so the same part id can appear
+      # more than once. The last occurrence of each part id wins, so a
+      # re-emitted terminal aggregate is counted once.
       class JsonEventParser
         Result = Struct.new(:text, :tokens, :usage, :errors, :session_id, :num_turns, :envelope)
 
@@ -28,7 +31,7 @@ module AgentHarness
         def parse(stdout)
           events = read_events(stdout)
           steps = step_parts(events)
-          usage = TokenUsage.new(step_usage(steps)).normalize
+          usage = TokenUsage.new(step_tokens(steps)).normalize
 
           Result.new(
             assistant_text(events),
@@ -87,13 +90,10 @@ module AgentHarness
           end
         end
 
-        # Usage per step. Steps without a reported token payload contribute
-        # no usage.
-        def step_usage(steps)
-          steps.each_with_object({}) do |(id, part), usage|
-            tokens = part["tokens"]
-            usage[id] = tokens if tokens.is_a?(Hash)
-          end
+        # Usage per completed step. Steps without a reported token payload
+        # contribute no usage.
+        def step_tokens(steps)
+          steps.values.filter_map { |part| part["tokens"] }
         end
 
         def error_messages(events)

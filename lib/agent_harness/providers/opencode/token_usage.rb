@@ -5,23 +5,26 @@ module AgentHarness
     class Opencode < Base
       # Normalizes the per-step token usage reported by the OpenCode CLI.
       #
-      # Each completed step reports {input, output, reasoning, cache: {read,
-      # write}, total}. The CLI accounts for a step as
+      # Every completed step carries a `tokens` payload shaped as
+      # `{total, input, output, reasoning, cache: {read, write}}`. The CLI
+      # accounts a step as
       # `total = input + output + reasoning + cache.read + cache.write`, so
-      # its `input` excludes cache tokens and its `output` excludes
-      # reasoning tokens. The harness reports the same totals the CLI
-      # accounts for: `input` folds the cache tokens and `output` folds the
-      # reasoning tokens, keeping `input + output == total`.
+      # its `input` excludes the cache tokens and its `output` excludes the
+      # reasoning tokens.
+      #
+      # The harness reports the totals the CLI accounts for: `input` folds the
+      # cache tokens and `output` folds the reasoning tokens, which keeps
+      # `input + output == total`.
       #
       # Usage stays unknown (nil) when no step reports token counts.
       class TokenUsage
-        def initialize(step_usage)
-          @step_usage = step_usage
+        def initialize(step_tokens)
+          @step_tokens = step_tokens
         end
 
         # @return [Hash] normalized tokens and the raw cache/reasoning split
         def normalize
-          steps = @step_usage.values.filter_map { |tokens| step(tokens) }
+          steps = @step_tokens.filter_map { |tokens| step(tokens) }
           return {tokens: nil, usage: nil} if steps.empty?
 
           {
@@ -47,15 +50,16 @@ module AgentHarness
           cache = tokens["cache"].is_a?(Hash) ? tokens["cache"] : {}
           return nil unless reported?(tokens, cache)
 
-          input = numeric(tokens["input"]) || 0
-          output = numeric(tokens["output"]) || 0
-          reasoning = numeric(tokens["reasoning"]) || 0
-          cache_read = numeric(cache["read"]) || 0
-          cache_write = numeric(cache["write"]) || 0
-          total = numeric(tokens["total"]) || input + output + reasoning + cache_read + cache_write
-
-          {input: input, output: output, reasoning: reasoning,
-           cache_read: cache_read, cache_write: cache_write, total: total}
+          counts = {
+            input: count(tokens["input"]),
+            output: count(tokens["output"]),
+            reasoning: count(tokens["reasoning"]),
+            cache_read: count(cache["read"]),
+            cache_write: count(cache["write"])
+          }
+          reported_total = numeric(tokens["total"])
+          counts[:total] = reported_total.nil? ? counts.values.sum : reported_total
+          counts
         end
 
         def reported?(tokens, cache)
@@ -63,8 +67,16 @@ module AgentHarness
             cache["read"], cache["write"]].any? { |value| value.is_a?(Numeric) }
         end
 
+        # The CLI never reports negative counts; a malformed payload must not
+        # subtract from the totals either.
+        def count(value)
+          numeric(value) || 0
+        end
+
         def numeric(value)
-          value if value.is_a?(Numeric)
+          return nil unless value.is_a?(Numeric)
+
+          value.negative? ? 0 : value
         end
       end
     end
