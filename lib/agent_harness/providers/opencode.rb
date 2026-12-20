@@ -186,6 +186,10 @@ module AgentHarness
           .to_h { |pattern| [pattern, "allow"] }
           .freeze
       }.freeze
+      # Unattended runs inside an externally sandboxed host approve every
+      # tool, including paths outside the project directory, because no human
+      # can answer the resulting permission prompt.
+      UNATTENDED_PERMISSION_CONFIG = {"*" => "allow"}.freeze
 
       def initialize(preflight_transport: Api::ChatTransport.new, **options)
         super(**options)
@@ -419,9 +423,12 @@ module AgentHarness
 
       def unattended_permission(options)
         runtime = options[:provider_runtime]
-        return {"*" => "allow"} unless runtime
+        return UNATTENDED_PERMISSION_CONFIG unless runtime
 
-        stringify_keys(runtime_config_extras(runtime)).fetch("permission", {"*" => "allow"})
+        # A null caller permission counts as absent, matching the ordinary
+        # config path where `permission ||= default` replaces it.
+        configured = stringify_keys(runtime_config_extras(runtime))["permission"]
+        configured || UNATTENDED_PERMISSION_CONFIG
       end
 
       def sandboxed_unattended?(options)

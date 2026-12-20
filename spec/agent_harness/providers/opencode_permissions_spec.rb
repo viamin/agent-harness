@@ -39,6 +39,32 @@ RSpec.describe AgentHarness::Providers::Opencode, "sandboxed permissions" do
     expect(config).not_to have_key("permission")
   end
 
+  it "treats a null caller permission as absent during unattended execution" do
+    runtime = AgentHarness::ProviderRuntime.new(metadata: {config: {permission: nil}})
+    plan, permissions = plan_permissions(dangerous_mode: true, provider_runtime: runtime)
+
+    expect(permissions).to eq("*" => "allow")
+    config = JSON.parse(plan.fetch(:preparation).file_writes.first.content)
+    expect(config).not_to have_key("permission")
+  end
+
+  it "treats a false caller permission as absent during unattended execution" do
+    runtime = AgentHarness::ProviderRuntime.new(metadata: {config: {permission: false}})
+    plan, permissions = plan_permissions(dangerous_mode: true, provider_runtime: runtime)
+
+    expect(permissions).to eq("*" => "allow")
+    config = JSON.parse(plan.fetch(:preparation).file_writes.first.content)
+    expect(config).not_to have_key("permission")
+  end
+
+  it "treats a null caller permission as absent during ordinary execution" do
+    runtime = AgentHarness::ProviderRuntime.new(metadata: {config: {permission: nil}})
+    plan = provider.plan_execution(prompt: "Inspect the repository", provider_runtime: runtime)
+    permissions = JSON.parse(plan.fetch(:preparation).file_writes.first.content).fetch("permission")
+
+    expect(permissions).to eq(described_class::DEFAULT_PERMISSION_CONFIG)
+  end
+
   it "rejects malformed runtime config with the provider-specific error" do
     runtime = AgentHarness::ProviderRuntime.new(metadata: {config: "invalid"})
     calls = [

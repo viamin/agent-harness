@@ -900,6 +900,7 @@ the working directory. Its `OPENCODE_PERMISSION` environment entry carries the
 effective policy into the CLI instead of depending on ambient project settings.
 
 An explicit `provider_runtime.metadata.config.permission` remains authoritative.
+A null permission counts as absent and falls back to the unattended allow policy.
 Text-only requests (`tools: :none`) always deny tools. Without both the explicit
 unattended request and external sandbox declaration, ordinary permissions remain.
 
