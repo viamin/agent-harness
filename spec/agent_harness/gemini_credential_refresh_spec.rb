@@ -151,6 +151,29 @@ RSpec.describe "Gemini OAuth credential refresh" do
     expect(File.binread(credential_path)).to eq(bytes)
   end
 
+  it "restores an in-place write that enters immediately before the rename" do
+    newer = original.merge("refresh_token" => "newer-refresh")
+    newer_bytes = JSON.generate(newer)
+    original_rename = File.method(:rename)
+    injected = false
+    allow(File).to receive(:rename).and_call_original
+    allow(File).to receive(:rename) do |source, destination|
+      if !injected && File.basename(source).start_with?(".oauth_creds") &&
+          !File.basename(source).start_with?(".oauth_creds_snapshot")
+        injected = true
+        File.write(credential_path, newer_bytes)
+      end
+      original_rename.call(source, destination)
+    end
+
+    expect { exchange(http: http_returning(response)) }
+      .to raise_error(AgentHarness::AuthenticationError) { |error|
+        expect(error.error_code).to eq(:concurrent_update)
+      }
+    expect(injected).to be(true)
+    expect(File.binread(credential_path)).to eq(newer_bytes)
+  end
+
   it "classifies revoked or reused Google grants without leaking provider content or mutation" do
     bytes = File.binread(credential_path)
     provider_body = {"error" => "invalid_grant", "error_description" => "secret provider detail"}

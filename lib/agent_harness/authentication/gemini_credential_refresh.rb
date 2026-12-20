@@ -221,25 +221,39 @@ module AgentHarness
       end
 
       def persist(original_bytes, updated)
-        verify_unchanged!(original_bytes)
         directory = File.dirname(@path)
         tempfile = Tempfile.new(".oauth_creds", directory)
+        snapshot = Tempfile.new(".oauth_creds_snapshot", directory)
+        snapshot_path = snapshot.path
         persisted = JSON.pretty_generate(updated)
         begin
           tempfile.write(persisted)
           tempfile.close
           File.chmod(0o600, tempfile.path)
-          verify_unchanged!(original_bytes)
-          File.rename(tempfile.path, @path)
+          snapshot.close!
+          File.link(@path, snapshot_path)
+          verify_unchanged!(snapshot_path, original_bytes)
+          Thread.handle_interrupt(Timeout::Error => :never, Timeout::ExitException => :never) do
+            File.rename(tempfile.path, @path)
+            restore_concurrent_write!(snapshot_path, original_bytes)
+            native_result(updated, persisted)
+          end
         ensure
           tempfile.close!
+          File.unlink(snapshot_path) if File.exist?(snapshot_path)
         end
-        native_result(updated, persisted)
       end
 
-      def verify_unchanged!(original_bytes)
-        return if File.binread(@path) == original_bytes
+      def verify_unchanged!(path, original_bytes)
+        return if File.binread(path) == original_bytes
 
+        auth_error(:concurrent_update, "Selected Gemini credentials changed during renewal")
+      end
+
+      def restore_concurrent_write!(snapshot_path, original_bytes)
+        return if File.binread(snapshot_path) == original_bytes
+
+        File.rename(snapshot_path, @path)
         auth_error(:concurrent_update, "Selected Gemini credentials changed during renewal")
       end
 
