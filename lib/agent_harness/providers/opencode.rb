@@ -186,6 +186,10 @@ module AgentHarness
           .to_h { |pattern| [pattern, "allow"] }
           .freeze
       }.freeze
+      # Unattended runs inside an externally sandboxed host approve every
+      # tool, including paths outside the project directory, because no human
+      # can answer the resulting permission prompt.
+      UNATTENDED_PERMISSION_CONFIG = {"*" => "allow"}.freeze
 
       def initialize(preflight_transport: Api::ChatTransport.new, **options)
         super(**options)
@@ -216,7 +220,7 @@ module AgentHarness
           tool_use: false,
           json_mode: false,
           mcp: false,
-          dangerous_mode: false,
+          dangerous_mode: !!config.externally_sandboxed,
           privacy_routing: {
             provider: "openrouter",
             policies: {zdr: [true], data_collection: ["deny"]}
@@ -373,6 +377,9 @@ module AgentHarness
           env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
           env["OPENCODE_CONFIG_CONTENT"] = serialize_opencode_config(execution_config(options))
           env["OPENCODE_PERMISSION"] = nil
+        elsif sandboxed_unattended?(options)
+          env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
+          env["OPENCODE_PERMISSION"] = JSON.generate(unattended_permission(options))
         end
         env
       end
@@ -409,8 +416,23 @@ module AgentHarness
       def execution_config(options)
         runtime = options[:provider_runtime]
         payload = runtime ? opencode_config_payload(runtime) : {}
+        payload.delete("permission") if sandboxed_unattended?(options)
         apply_text_request_config!(payload, options.fetch(:opencode_text_agent)) if options[:tools] == :none
         payload
+      end
+
+      def unattended_permission(options)
+        runtime = options[:provider_runtime]
+        return UNATTENDED_PERMISSION_CONFIG unless runtime
+
+        # A null caller permission counts as absent, matching the ordinary
+        # config path where `permission ||= default` replaces it.
+        configured = stringify_keys(runtime_config_extras(runtime))["permission"]
+        configured || UNATTENDED_PERMISSION_CONFIG
+      end
+
+      def sandboxed_unattended?(options)
+        options[:dangerous_mode] && config.externally_sandboxed
       end
 
       def apply_text_request_config!(payload, agent_name)
@@ -655,19 +677,23 @@ module AgentHarness
       end
 
       def opencode_config_payload(runtime)
-        metadata = runtime.metadata
-        config_extras = metadata[:config] || metadata["config"] || {}
-        unless config_extras.is_a?(Hash)
-          raise ArgumentError, "OpenCode runtime metadata config must be a Hash of provider-specific extras (got #{config_extras.class})"
-        end
-
-        payload = stringify_keys(config_extras)
+        payload = stringify_keys(runtime_config_extras(runtime))
         apply_openrouter_privacy_routing!(payload, runtime)
         payload["permission"] ||= DEFAULT_PERMISSION_CONFIG
         payload["model"] = runtime.model if runtime.model
         payload["baseURL"] = runtime.base_url if runtime.base_url
         apply_default_external_directory_permission(payload)
         payload.empty? ? nil : payload
+      end
+
+      def runtime_config_extras(runtime)
+        metadata = runtime.metadata
+        config_extras = metadata[:config] || metadata["config"] || {}
+        unless config_extras.is_a?(Hash)
+          raise ArgumentError, "OpenCode runtime metadata config must be a Hash of provider-specific extras (got #{config_extras.class})"
+        end
+
+        config_extras
       end
 
       def apply_openrouter_privacy_routing!(payload, runtime)

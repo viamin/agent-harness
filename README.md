@@ -890,6 +890,20 @@ ambient inline settings; supply custom provider definitions through runtime
 are rejected in text mode. Ordinary coding requests retain their configuration.
 Prompts beginning with CLI option text remain literal input.
 
+### Unattended OpenCode in an external sandbox
+
+OpenCode honors `dangerous_mode: true` when the provider configuration declares
+`externally_sandboxed = true`. The host must supply the isolation boundary, such
+as a restricted agent container. The generated plan disables project config and
+approves tools without an interactive permission prompt, including paths outside
+the working directory. Its `OPENCODE_PERMISSION` environment entry carries the
+effective policy into the CLI instead of depending on ambient project settings.
+
+An explicit `provider_runtime.metadata.config.permission` remains authoritative.
+A null permission counts as absent and falls back to the unattended allow policy.
+Text-only requests (`tools: :none`) always deny tools. Without both the explicit
+unattended request and external sandbox declaration, ordinary permissions remain.
+
 OpenRouter privacy routing is an explicit request requirement. Set it on the
 runtime rather than relying on raw OpenCode config fields:
 
