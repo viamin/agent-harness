@@ -894,10 +894,10 @@ Prompts beginning with CLI option text remain literal input.
 
 OpenCode honors `dangerous_mode: true` when the provider configuration declares
 `externally_sandboxed = true`. The host must supply the isolation boundary, such
-as a restricted agent container. The generated plan approves tools without an
-interactive permission prompt, including paths outside the working directory.
-Its `OPENCODE_PERMISSION` environment entry carries the effective policy into
-the CLI instead of depending on ambient project settings.
+as a restricted agent container. The generated plan disables project config and
+approves tools without an interactive permission prompt, including paths outside
+the working directory. Its `OPENCODE_PERMISSION` environment entry carries the
+effective policy into the CLI instead of depending on ambient project settings.
 
 An explicit `provider_runtime.metadata.config.permission` remains authoritative.
 Text-only requests (`tools: :none`) always deny tools. Without both the explicit

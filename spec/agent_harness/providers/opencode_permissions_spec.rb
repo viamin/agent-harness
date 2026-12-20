@@ -15,6 +15,7 @@ RSpec.describe AgentHarness::Providers::Opencode, "sandboxed permissions" do
     plan, permissions = plan_permissions(dangerous_mode: true)
 
     expect(permissions).to eq("*" => "allow")
+    expect(plan.fetch(:env)).to include("OPENCODE_DISABLE_PROJECT_CONFIG" => "true")
     expect(plan.fetch(:preparation)).to be_nil
   end
 
@@ -36,6 +37,21 @@ RSpec.describe AgentHarness::Providers::Opencode, "sandboxed permissions" do
     expect(permissions).to eq("external_directory" => "deny")
     config = JSON.parse(plan.fetch(:preparation).file_writes.first.content)
     expect(config).not_to have_key("permission")
+  end
+
+  it "rejects malformed runtime config with the provider-specific error" do
+    runtime = AgentHarness::ProviderRuntime.new(metadata: {config: "invalid"})
+    calls = [
+      -> { provider.plan_execution(prompt: "Inspect the repository", dangerous_mode: true, provider_runtime: runtime) },
+      -> { provider.send_message(prompt: "Inspect the repository", dangerous_mode: true, provider_runtime: runtime) }
+    ]
+
+    calls.each do |call|
+      expect { call.call }
+        .to raise_error(AgentHarness::ProviderError, /OpenCode runtime metadata config must be a Hash.*got String/) { |error|
+          expect(error.original_error).to be_a(ArgumentError)
+        }
+    end
   end
 
   it "retains ordinary permissions without an unattended request" do

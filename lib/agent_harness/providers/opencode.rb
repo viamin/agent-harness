@@ -374,6 +374,7 @@ module AgentHarness
           env["OPENCODE_CONFIG_CONTENT"] = serialize_opencode_config(execution_config(options))
           env["OPENCODE_PERMISSION"] = nil
         elsif sandboxed_unattended?(options)
+          env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
           env["OPENCODE_PERMISSION"] = JSON.generate(unattended_permission(options))
         end
         env
@@ -420,8 +421,7 @@ module AgentHarness
         runtime = options[:provider_runtime]
         return {"*" => "allow"} unless runtime
 
-        extras = runtime.metadata[:config] || runtime.metadata["config"] || {}
-        stringify_keys(extras).fetch("permission", {"*" => "allow"})
+        stringify_keys(runtime_config_extras(runtime)).fetch("permission", {"*" => "allow"})
       end
 
       def sandboxed_unattended?(options)
@@ -670,19 +670,23 @@ module AgentHarness
       end
 
       def opencode_config_payload(runtime)
-        metadata = runtime.metadata
-        config_extras = metadata[:config] || metadata["config"] || {}
-        unless config_extras.is_a?(Hash)
-          raise ArgumentError, "OpenCode runtime metadata config must be a Hash of provider-specific extras (got #{config_extras.class})"
-        end
-
-        payload = stringify_keys(config_extras)
+        payload = stringify_keys(runtime_config_extras(runtime))
         apply_openrouter_privacy_routing!(payload, runtime)
         payload["permission"] ||= DEFAULT_PERMISSION_CONFIG
         payload["model"] = runtime.model if runtime.model
         payload["baseURL"] = runtime.base_url if runtime.base_url
         apply_default_external_directory_permission(payload)
         payload.empty? ? nil : payload
+      end
+
+      def runtime_config_extras(runtime)
+        metadata = runtime.metadata
+        config_extras = metadata[:config] || metadata["config"] || {}
+        unless config_extras.is_a?(Hash)
+          raise ArgumentError, "OpenCode runtime metadata config must be a Hash of provider-specific extras (got #{config_extras.class})"
+        end
+
+        config_extras
       end
 
       def apply_openrouter_privacy_routing!(payload, runtime)
