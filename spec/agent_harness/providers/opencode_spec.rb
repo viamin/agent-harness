@@ -831,7 +831,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run"],
+          ["opencode", "run", "--format", "json"],
           hash_including(stdin_data: "Hello")
         )
 
@@ -869,7 +869,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         allow(described_class).to receive(:installation_contract).and_return(contract)
 
         expect(mock_executor).to receive(:execute).with(
-          [binary, "run"],
+          [binary, "run", "--format", "json"],
           hash_including(stdin_data: "Hello")
         )
 
@@ -975,7 +975,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run"],
+          ["opencode", "run", "--format", "json"],
           hash_including(
             preparation: have_attributes(
               file_writes: [
@@ -1021,7 +1021,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         )
 
         expect(mock_executor).to receive(:execute).with(
-          ["opencode", "run"],
+          ["opencode", "run", "--format", "json"],
           hash_including(
             preparation: have_attributes(
               file_writes: [
@@ -1054,7 +1054,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run"],
+            ["opencode", "run", "--format", "json"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -1091,7 +1091,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run"],
+            ["opencode", "run", "--format", "json"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -1143,7 +1143,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
           )
 
           expect(mock_executor).to receive(:execute).with(
-            ["opencode", "run"],
+            ["opencode", "run", "--format", "json"],
             hash_including(
               preparation: have_attributes(
                 file_writes: [
@@ -1220,7 +1220,7 @@ RSpec.describe AgentHarness::Providers::Opencode do
         plan = provider.plan_execution(prompt: prompt, provider_runtime: runtime)
 
         expect(plan[:command]).to eq([
-          "opencode", "run", "--session", "session-123", "--agent", "repair"
+          "opencode", "run", "--format", "json", "--session", "session-123", "--agent", "repair"
         ])
         expect(plan[:stdin_data]).to equal(prompt)
         expect(plan[:command]).not_to include(prompt)
