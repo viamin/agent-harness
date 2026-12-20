@@ -1,18 +1,5 @@
 # AgentHarness
 
-### Unattended OpenCode in an external sandbox
-
-OpenCode honors `dangerous_mode: true` when the provider configuration declares
-`externally_sandboxed = true`. The host must supply the isolation boundary, such
-as a restricted agent container. The generated plan approves tools without an
-interactive permission prompt, including paths outside the working directory.
-Its `OPENCODE_PERMISSION` environment entry carries the effective policy into
-the CLI instead of depending on ambient project settings.
-
-An explicit `provider_runtime.metadata.config.permission` remains authoritative.
-Text-only requests (`tools: :none`) always deny tools. Without both the explicit
-unattended request and external sandbox declaration, ordinary permissions remain.
-
 A unified Ruby interface for CLI-based AI coding agents like Claude Code, Cursor, Gemini CLI, GitHub Copilot, and more.
 
 ## Features
@@ -902,6 +889,19 @@ ambient inline settings; supply custom provider definitions through runtime
 `metadata[:config]`. Attach, command, session-resumption, agent, and title flags
 are rejected in text mode. Ordinary coding requests retain their configuration.
 Prompts beginning with CLI option text remain literal input.
+
+### Unattended OpenCode in an external sandbox
+
+OpenCode honors `dangerous_mode: true` when the provider configuration declares
+`externally_sandboxed = true`. The host must supply the isolation boundary, such
+as a restricted agent container. The generated plan approves tools without an
+interactive permission prompt, including paths outside the working directory.
+Its `OPENCODE_PERMISSION` environment entry carries the effective policy into
+the CLI instead of depending on ambient project settings.
+
+An explicit `provider_runtime.metadata.config.permission` remains authoritative.
+Text-only requests (`tools: :none`) always deny tools. Without both the explicit
+unattended request and external sandbox declaration, ordinary permissions remain.
 
 OpenRouter privacy routing is an explicit request requirement. Set it on the
 runtime rather than relying on raw OpenCode config fields:

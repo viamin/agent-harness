@@ -374,7 +374,7 @@ module AgentHarness
           env["OPENCODE_CONFIG_CONTENT"] = serialize_opencode_config(execution_config(options))
           env["OPENCODE_PERMISSION"] = nil
         elsif sandboxed_unattended?(options)
-          env["OPENCODE_PERMISSION"] = JSON.generate(execution_config(options).fetch("permission"))
+          env["OPENCODE_PERMISSION"] = JSON.generate(unattended_permission(options))
         end
         env
       end
@@ -382,7 +382,7 @@ module AgentHarness
       def build_execution_preparation(options)
         runtime = options[:provider_runtime]
         text_only = options[:tools] == :none
-        return nil unless runtime || text_only || sandboxed_unattended?(options)
+        return nil unless runtime || text_only
 
         config_payload = execution_config(options)
         return nil unless config_payload
@@ -411,14 +411,17 @@ module AgentHarness
       def execution_config(options)
         runtime = options[:provider_runtime]
         payload = runtime ? opencode_config_payload(runtime) : {}
-        if sandboxed_unattended?(options)
-          extras = runtime&.metadata&.then { |metadata| metadata[:config] || metadata["config"] } || {}
-          unless extras.key?(:permission) || extras.key?("permission")
-            payload["permission"] = {"*" => "allow"}
-          end
-        end
+        payload.delete("permission") if sandboxed_unattended?(options)
         apply_text_request_config!(payload, options.fetch(:opencode_text_agent)) if options[:tools] == :none
         payload
+      end
+
+      def unattended_permission(options)
+        runtime = options[:provider_runtime]
+        return {"*" => "allow"} unless runtime
+
+        extras = runtime.metadata[:config] || runtime.metadata["config"] || {}
+        stringify_keys(extras).fetch("permission", {"*" => "allow"})
       end
 
       def sandboxed_unattended?(options)

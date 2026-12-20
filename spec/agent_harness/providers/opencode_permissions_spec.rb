@@ -6,7 +6,7 @@ RSpec.describe AgentHarness::Providers::Opencode, "sandboxed permissions" do
 
   def plan_permissions(**options)
     plan = provider.plan_execution(prompt: "Inspect the repository", **options)
-    [plan, JSON.parse(plan.fetch(:preparation).file_writes.first.content).fetch("permission")]
+    [plan, JSON.parse(plan.fetch(:env).fetch("OPENCODE_PERMISSION"))]
   end
 
   before { config.externally_sandboxed = true }
@@ -15,7 +15,7 @@ RSpec.describe AgentHarness::Providers::Opencode, "sandboxed permissions" do
     plan, permissions = plan_permissions(dangerous_mode: true)
 
     expect(permissions).to eq("*" => "allow")
-    expect(JSON.parse(plan.fetch(:env).fetch("OPENCODE_PERMISSION"))).to eq(permissions)
+    expect(plan.fetch(:preparation)).to be_nil
   end
 
   it "preserves the model and caller runtime without mutating it" do
@@ -23,7 +23,9 @@ RSpec.describe AgentHarness::Providers::Opencode, "sandboxed permissions" do
     plan, permissions = plan_permissions(dangerous_mode: true, provider_runtime: runtime)
 
     expect(permissions).to eq("*" => "allow")
-    expect(plan.fetch(:preparation).file_writes.first.content).to include("zai/glm-5.3")
+    config = JSON.parse(plan.fetch(:preparation).file_writes.first.content)
+    expect(config).to include("model" => "zai/glm-5.3")
+    expect(config).not_to have_key("permission")
     expect(runtime.metadata).to eq({})
   end
 
@@ -32,25 +34,36 @@ RSpec.describe AgentHarness::Providers::Opencode, "sandboxed permissions" do
     plan, permissions = plan_permissions(dangerous_mode: true, provider_runtime: runtime)
 
     expect(permissions).to eq("external_directory" => "deny")
-    expect(JSON.parse(plan.fetch(:env).fetch("OPENCODE_PERMISSION"))).to eq(permissions)
+    config = JSON.parse(plan.fetch(:preparation).file_writes.first.content)
+    expect(config).not_to have_key("permission")
   end
 
   it "retains ordinary permissions without an unattended request" do
-    _, permissions = plan_permissions(provider_runtime: AgentHarness::ProviderRuntime.new(model: "zai/glm-5.3"))
+    plan = provider.plan_execution(
+      prompt: "Inspect the repository",
+      provider_runtime: AgentHarness::ProviderRuntime.new(model: "zai/glm-5.3")
+    )
+    permissions = JSON.parse(plan.fetch(:preparation).file_writes.first.content).fetch("permission")
 
     expect(permissions).to eq(described_class::DEFAULT_PERMISSION_CONFIG)
   end
 
   it "does not broaden permissions outside an external sandbox" do
     config.externally_sandboxed = false
-    plan, permissions = plan_permissions(dangerous_mode: true, provider_runtime: AgentHarness::ProviderRuntime.new(model: "zai/glm-5.3"))
+    plan = provider.plan_execution(
+      prompt: "Inspect the repository",
+      dangerous_mode: true,
+      provider_runtime: AgentHarness::ProviderRuntime.new(model: "zai/glm-5.3")
+    )
+    permissions = JSON.parse(plan.fetch(:preparation).file_writes.first.content).fetch("permission")
 
     expect(permissions).to eq(described_class::DEFAULT_PERMISSION_CONFIG)
     expect(plan.fetch(:env)).not_to have_key("OPENCODE_PERMISSION")
   end
 
   it "keeps text-only tools denied even during unattended execution" do
-    plan, permissions = plan_permissions(dangerous_mode: true, tools: :none)
+    plan = provider.plan_execution(prompt: "Inspect the repository", dangerous_mode: true, tools: :none)
+    permissions = JSON.parse(plan.fetch(:preparation).file_writes.first.content).fetch("permission")
 
     expect(permissions).to eq("*" => "deny")
     expect(plan.fetch(:env)["OPENCODE_PERMISSION"]).to be_nil
