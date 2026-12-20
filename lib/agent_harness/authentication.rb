@@ -483,7 +483,7 @@ module AgentHarness
       end
 
       # Token endpoint used for Claude OAuth refresh-token exchange.
-      CLAUDE_TOKEN_ENDPOINT = URI("https://claude.ai/oauth/token").freeze
+      CLAUDE_TOKEN_ENDPOINT = URI("https://platform.claude.com/v1/oauth/token").freeze
 
       def exchange_claude_refresh_token(timeout: 10)
         validate_claude_refresh_timeout!(timeout)
@@ -557,6 +557,7 @@ module AgentHarness
         request["Content-Type"] = "application/json"
         request.body = JSON.generate({
           grant_type: "refresh_token",
+          client_id: claude_oauth_client_id,
           refresh_token: refresh_token
         })
 
