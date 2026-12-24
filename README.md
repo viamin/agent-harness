@@ -169,6 +169,17 @@ or subscription-authenticated sessions. `provider_runtime.base_url` (or
 `OPENAI_BASE_URL`) is copied into the HTTPS provider when present. Callers that
 need Codex's default WebSocket behavior should omit `mode: :text`.
 
+### Subscription-authenticated Claude text
+
+Use `mode: :text, text_transport: :cli` for Claude subscription requests. The
+explicit CLI transport disables tools, MCP discovery, custom settings and
+session persistence while preserving native OAuth authentication. It rejects
+custom flags that could weaken request isolation. Model overrides use
+`provider_runtime.model`. This path never falls back to HTTP or API billing.
+The default Claude text transport remains HTTP and requires an API key. Request
+API credentials in `provider_runtime.env` take precedence over ambient keys; an
+explicit unset or empty request key never falls back to ambient credentials.
+
 ### Ruby DSL
 
 ```ruby
