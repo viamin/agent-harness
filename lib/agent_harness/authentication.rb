@@ -9,6 +9,7 @@ require "time"
 require "uri"
 
 require_relative "authentication/codex_credential_recovery"
+require_relative "authentication/gemini_credential_refresh"
 
 module AgentHarness
   # Authentication management for CLI agent providers
@@ -51,13 +52,14 @@ module AgentHarness
         canonical_name = Providers::Registry.instance.canonical_name(provider_name)
         flow_supported = claude_oauth_flow_provider?(provider_name, canonical_name)
         codex_recovery = canonical_name == :codex
+        gemini_refresh = canonical_name == :gemini
 
         capabilities = {
           auth_type: provider.auth_type,
           auth_url: flow_supported,
           exchange_code: flow_supported,
           refresh: flow_supported,
-          exchange: flow_supported || codex_recovery
+          exchange: flow_supported || codex_recovery || gemini_refresh
         }
         capabilities[:managed_oauth_recovery] = true if codex_recovery
         capabilities
@@ -186,9 +188,8 @@ module AgentHarness
 
       # Exchange a stored refresh token for a fresh access token (and rotated refresh token).
       #
-      # Reads the refresh token from the provider's credentials store, posts it to the
-      # OAuth token endpoint, persists the rotated tokens, and returns the credential
-      # in native claudeAiOauth shape.
+      # Uses the provider-owned credential selection contract, posts refresh material
+      # to its OAuth token endpoint, persists rotated tokens, and returns native shape.
       #
       # Serializes through a file lock so that concurrent callers do not race on a
       # single-use/rotating refresh token.  If the token server reports that the
@@ -196,8 +197,7 @@ module AgentHarness
       # +AuthenticationError+ so the caller can trigger a full re-auth.
       #
       # @param provider_name [Symbol] the provider name
-      # @return [Hash] credential in claudeAiOauth shape:
-      #   +{ claudeAiOauth: { accessToken:, refreshToken:, expiresAt: } }+
+      # @return [Hash] provider-native refreshed credential and expiry metadata
       # @raise [UnsupportedAuthFlowError] if provider doesn't support token exchange
       # @raise [AuthenticationError] if refresh material is missing or unrecoverable
       # @raise [CredentialRefreshError] for classified transient or malformed renewal failures
@@ -208,6 +208,10 @@ module AgentHarness
 
         if canonical_name == :codex
           return CodexCredentialRecovery.new(**options).call
+        end
+
+        if canonical_name == :gemini
+          return GeminiCredentialRefresh.new(**options).call
         end
 
         unless provider.auth_type == :oauth
@@ -230,11 +234,10 @@ module AgentHarness
         provider_name = provider_name.to_sym
         resolve_provider(provider_name)
         canonical_name = Providers::Registry.instance.canonical_name(provider_name)
-        unless canonical_name == :codex
-          raise UnsupportedAuthFlowError, "Credential metadata is not implemented for provider #{provider_name}"
-        end
+        return CodexCredentialRecovery.metadata(credential_path: credential_path) if canonical_name == :codex
+        return GeminiCredentialRefresh.metadata(credential_path: credential_path) if canonical_name == :gemini
 
-        CodexCredentialRecovery.metadata(credential_path: credential_path)
+        raise UnsupportedAuthFlowError, "Credential metadata is not implemented for provider #{provider_name}"
       end
 
       private
