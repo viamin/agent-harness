@@ -71,7 +71,7 @@ RSpec.describe "OpenCode prompt delivery" do
         bytes: prompt.bytesize,
         digest: Digest::SHA256.hexdigest(prompt),
         eof: true,
-        argv: ["run"]
+        argv: ["run", "--format", "json"]
       )
     end
   end

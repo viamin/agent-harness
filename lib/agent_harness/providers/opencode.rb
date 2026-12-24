@@ -3,6 +3,7 @@
 require "json"
 require "securerandom"
 require "shellwords"
+require_relative "opencode/json_event_parser"
 
 module AgentHarness
   module Providers
@@ -185,6 +186,10 @@ module AgentHarness
           .to_h { |pattern| [pattern, "allow"] }
           .freeze
       }.freeze
+      # Unattended runs inside an externally sandboxed host approve every
+      # tool, including paths outside the project directory, because no human
+      # can answer the resulting permission prompt.
+      UNATTENDED_PERMISSION_CONFIG = {"*" => "allow"}.freeze
 
       def initialize(preflight_transport: Api::ChatTransport.new, **options)
         super(**options)
@@ -215,7 +220,7 @@ module AgentHarness
           tool_use: false,
           json_mode: false,
           mcp: false,
-          dangerous_mode: false,
+          dangerous_mode: !!config.externally_sandboxed,
           privacy_routing: {
             provider: "openrouter",
             policies: {zdr: [true], data_collection: ["deny"]}
@@ -267,7 +272,11 @@ module AgentHarness
       def execution_semantics
         {
           prompt_delivery: :stdin,
-          output_format: :text,
+          # CLI JSON event transport (`opencode run --format json`), distinct
+          # from the provider's structured-answer capability (#capabilities
+          # json_mode): the CLI emits structured events on stdout while the
+          # underlying model API contract is unchanged.
+          output_format: :json,
           sandbox_aware: false,
           uses_subcommand: true,
           non_interactive_flag: nil,
@@ -316,8 +325,30 @@ module AgentHarness
 
       protected
 
+      # Parses the JSONL event envelope written by `opencode run --format
+      # json`. Assistant text comes from `text` events; usage is summed per
+      # deduplicated `step_finish` part (a re-emitted terminal aggregate
+      # counts once); structured `error` events and nonzero-exit stream
+      # errors are preserved. Usage stays unknown (nil) when no step
+      # reports tokens.
+      def parse_response(result, duration:)
+        legitimate = execution_semantics[:legitimate_exit_codes] || [0]
+        parsed = JsonEventParser.parse(result.stdout)
+
+        Response.new(
+          output: assistant_output(result, parsed),
+          exit_code: result.exit_code,
+          duration: duration,
+          provider: self.class.provider_name,
+          model: @config.model,
+          tokens: parsed.tokens,
+          error: response_error(result, parsed, legitimate),
+          metadata: response_metadata(parsed, legitimate)
+        )
+      end
+
       def build_command(_prompt, options)
-        cmd = [self.class.installation_contract[:binary_name], "run"]
+        cmd = [self.class.installation_contract[:binary_name], "run", "--format", "json"]
 
         runtime = options[:provider_runtime]
         if runtime
@@ -338,10 +369,6 @@ module AgentHarness
         prompt
       end
 
-      def supports_tool_control_option?(tools)
-        tools == :none
-      end
-
       def build_env(options)
         env = super
         runtime = options[:provider_runtime]
@@ -350,6 +377,9 @@ module AgentHarness
           env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
           env["OPENCODE_CONFIG_CONTENT"] = serialize_opencode_config(execution_config(options))
           env["OPENCODE_PERMISSION"] = nil
+        elsif sandboxed_unattended?(options)
+          env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
+          env["OPENCODE_PERMISSION"] = JSON.generate(unattended_permission(options))
         end
         env
       end
@@ -386,8 +416,23 @@ module AgentHarness
       def execution_config(options)
         runtime = options[:provider_runtime]
         payload = runtime ? opencode_config_payload(runtime) : {}
+        payload.delete("permission") if sandboxed_unattended?(options)
         apply_text_request_config!(payload, options.fetch(:opencode_text_agent)) if options[:tools] == :none
         payload
+      end
+
+      def unattended_permission(options)
+        runtime = options[:provider_runtime]
+        return UNATTENDED_PERMISSION_CONFIG unless runtime
+
+        # A null caller permission counts as absent, matching the ordinary
+        # config path where `permission ||= default` replaces it.
+        configured = stringify_keys(runtime_config_extras(runtime))["permission"]
+        configured || UNATTENDED_PERMISSION_CONFIG
+      end
+
+      def sandboxed_unattended?(options)
+        options[:dangerous_mode] && config.externally_sandboxed
       end
 
       def apply_text_request_config!(payload, agent_name)
@@ -407,6 +452,46 @@ module AgentHarness
       end
 
       private
+
+      # The assistant text when the CLI wrote a JSON event envelope, the raw
+      # stdout otherwise (the CLI also runs without --format json).
+      def assistant_output(result, parsed)
+        return parsed.text unless parsed.text.nil?
+
+        parsed.envelope ? "" : result.stdout
+      end
+
+      def response_error(result, parsed, legitimate)
+        errors = parsed.errors.dup
+        errors << stream_error(result, errors.any?) unless legitimate.include?(result.exit_code)
+        messages = errors.compact
+        messages.empty? ? nil : messages.join("\n")
+      end
+
+      def stream_error(result, events_present)
+        # With structured event errors already captured, stdout only repeats
+        # the event envelope; keep stderr as the additional stream context.
+        streams = events_present ? [result.stderr] : [result.stderr, result.stdout]
+        combined = streams.map { |stream| stream.to_s.strip }.reject(&:empty?)
+        combined.empty? ? nil : combined.join("\n")
+      end
+
+      def response_metadata(parsed, legitimate)
+        metadata = {legitimate_exit_codes: legitimate}
+        metadata[:session_id] = parsed.session_id if parsed.session_id
+        # The number of steps the CLI reported as finished.
+        metadata[:num_turns] = parsed.num_turns if parsed.num_turns&.positive?
+        merge_usage_metadata(metadata, parsed.usage)
+      end
+
+      def merge_usage_metadata(metadata, usage)
+        return metadata unless usage
+
+        metadata[:cache_read_tokens] = usage[:cache_read]
+        metadata[:cache_write_tokens] = usage[:cache_write]
+        metadata[:reasoning_tokens] = usage[:reasoning]
+        metadata
+      end
 
       def minimax_preflight?(runtime)
         runtime && runtime.api_provider.to_s.casecmp?("minimax")
@@ -592,19 +677,23 @@ module AgentHarness
       end
 
       def opencode_config_payload(runtime)
-        metadata = runtime.metadata
-        config_extras = metadata[:config] || metadata["config"] || {}
-        unless config_extras.is_a?(Hash)
-          raise ArgumentError, "OpenCode runtime metadata config must be a Hash of provider-specific extras (got #{config_extras.class})"
-        end
-
-        payload = stringify_keys(config_extras)
+        payload = stringify_keys(runtime_config_extras(runtime))
         apply_openrouter_privacy_routing!(payload, runtime)
         payload["permission"] ||= DEFAULT_PERMISSION_CONFIG
         payload["model"] = runtime.model if runtime.model
         payload["baseURL"] = runtime.base_url if runtime.base_url
         apply_default_external_directory_permission(payload)
         payload.empty? ? nil : payload
+      end
+
+      def runtime_config_extras(runtime)
+        metadata = runtime.metadata
+        config_extras = metadata[:config] || metadata["config"] || {}
+        unless config_extras.is_a?(Hash)
+          raise ArgumentError, "OpenCode runtime metadata config must be a Hash of provider-specific extras (got #{config_extras.class})"
+        end
+
+        config_extras
       end
 
       def apply_openrouter_privacy_routing!(payload, runtime)

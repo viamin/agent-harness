@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1797710521200,"sessionID":"ses_fixture00000000000000000001","part":{"id":"prt_fixture0000000000000001","messageID":"msg_fixture0000000000000001","sessionID":"ses_fixture00000000000000000001","type":"step-start"}}
+{"type":"text","timestamp":1797710521201,"sessionID":"ses_fixture00000000000000000001","part":{"id":"prt_fixture0000000000000002","messageID":"msg_fixture0000000000000001","sessionID":"ses_fixture00000000000000000001","type":"text","text":"OK","time":{"start":1797710521202,"end":1797710521203}}}
