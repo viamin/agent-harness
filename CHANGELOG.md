@@ -18,6 +18,22 @@
 
 * close the RDR-072 upstream epic from #437's retained-scope evidence while keeping unpublished capabilities and downstream adoption behind their explicit release and integration gates ([#430](https://github.com/viamin/agent-harness/issues/430)).
 
+## [0.47.1](https://github.com/viamin/agent-harness/compare/agent-harness/v0.47.0...agent-harness/v0.47.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps-dev:** bump @anthropic-ai/claude-code from 2.1.345 to 2.1.352 in /vendor/pins/claude ([#641](https://github.com/viamin/agent-harness/issues/641)) ([1a955a8](https://github.com/viamin/agent-harness/commit/1a955a8cadd2d7b2a03d37ecfc7cc344eb54dd41))
+* **deps-dev:** bump @kilocode/cli from 7.8.40 to 7.9.3 in /vendor/pins/kilocode ([#642](https://github.com/viamin/agent-harness/issues/642)) ([5b5d89a](https://github.com/viamin/agent-harness/commit/5b5d89a7604ee83250cc0e221d4cecd1519840c4))
+* **deps-dev:** bump @oh-my-pi/pi-coding-agent from 19.4.11 to 19.7.1 in /vendor/pins/omp ([#643](https://github.com/viamin/agent-harness/issues/643)) ([1903158](https://github.com/viamin/agent-harness/commit/1903158f192a92d9d473668792134ba0ca0f88b4))
+* **opencode:** honor unattended execution inside external sandboxes ([#629](https://github.com/viamin/agent-harness/issues/629)) ([42072d4](https://github.com/viamin/agent-harness/commit/42072d47a718f287d7664bf0eec5e0dc6bedb8b8))
+* support isolated Claude subscription text requests ([#590](https://github.com/viamin/agent-harness/issues/590)) ([5412274](https://github.com/viamin/agent-harness/commit/5412274ff6207634b147f3ed88e22ecb6b22d333))
+
+
+### Dependencies
+
+* **deps-dev:** bump webmock ([#640](https://github.com/viamin/agent-harness/issues/640)) ([972f711](https://github.com/viamin/agent-harness/commit/972f71195c377b61643c837e317117e6e30265f7))
+
 ## [0.47.0](https://github.com/viamin/agent-harness/compare/agent-harness/v0.46.9...agent-harness/v0.47.0) (2026-12-20)
 
 
