@@ -21,20 +21,20 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
   end
 
   describe ".installation_contract" do
-    it "exposes Oh My Pi CLI install metadata pinned to 19.7.1" do
+    it "exposes Oh My Pi CLI install metadata pinned to 19.8.14" do
       contract = described_class.installation_contract
 
       expect(contract).to include(
         source: :npm,
         package_name: "@oh-my-pi/pi-coding-agent",
-        version: "19.7.1",
+        version: "19.8.14",
         binary_name: "omp"
       )
-      expect(contract[:package]).to eq("@oh-my-pi/pi-coding-agent@19.7.1")
-      expect(contract[:supported_versions]).to eq(["19.7.1"])
-      expect(contract[:version_requirement]).to eq(["= 19.7.1"])
+      expect(contract[:package]).to eq("@oh-my-pi/pi-coding-agent@19.8.14")
+      expect(contract[:supported_versions]).to eq(["19.8.14"])
+      expect(contract[:version_requirement]).to eq(["= 19.8.14"])
       expect(contract[:install_command]).to eq(
-        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@19.7.1"]
+        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@19.8.14"]
       )
     end
 
@@ -64,11 +64,11 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
     end
 
     it "normalizes surrounding whitespace in supported versions" do
-      contract = described_class.installation_contract(version: " 19.7.1 ")
+      contract = described_class.installation_contract(version: " 19.8.14 ")
 
-      expect(contract[:version]).to eq("19.7.1")
+      expect(contract[:version]).to eq("19.8.14")
       expect(contract[:install_command]).to eq(
-        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@19.7.1"]
+        ["npm", "install", "-g", "--ignore-scripts", "@oh-my-pi/pi-coding-agent@19.8.14"]
       )
     end
   end
@@ -534,7 +534,7 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
       expect(contract).to include(
         source: :npm,
         package_name: "@oh-my-pi/pi-coding-agent",
-        version: "19.7.1",
+        version: "19.8.14",
         binary_name: "omp"
       )
     end
