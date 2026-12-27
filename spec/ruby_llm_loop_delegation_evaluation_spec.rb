@@ -18,11 +18,11 @@ class EvaluationWriteTool < RubyLLM::Tool
 end
 
 # RDR-072 resumable-loop delegation evaluation evidence. These examples pin
-# the RubyLLM 2.2 public loop behaviors the retained-loop decision in
+# the RubyLLM 2.3 public loop behaviors the retained-loop decision in
 # docs/provider-neutral-api-execution-contract.md rests on, using only the
 # public Chat/Tool API. If a RubyLLM upgrade changes one of these facts, the
 # delegation evaluation must be revisited before adopting loop controls.
-RSpec.describe "RubyLLM 2.2 loop controls (RDR-072 delegation evaluation)" do
+RSpec.describe "RubyLLM 2.3 loop controls (RDR-072 delegation evaluation)" do
   let(:messages_url) { "https://api.anthropic.com/v1/messages" }
 
   around do |example|
@@ -179,7 +179,10 @@ RSpec.describe "RubyLLM 2.2 loop controls (RDR-072 delegation evaluation)" do
       chat.step
       expect(chat.complete?).to be false
     end
-    expect(chat.tool_options).to eq(choice: nil, calls: nil, concurrency: nil, rounds: nil, workers: nil)
+    # RubyLLM 2.3 adds opt-in cost and timeout loop controls; both default to
+    # nil, so the loop still imposes no automatic bound of its own.
+    expect(chat.tool_options).to eq(choice: nil, calls: nil, concurrency: nil, cost: nil, rounds: nil,
+      timeout: nil, workers: nil)
   end
 
   it "retries beneath the caller inside the delegated loop by default" do
