@@ -710,6 +710,25 @@ end
 AgentHarness.token_tracker.summary
 ```
 
+#### Pi token usage
+
+Pi runs use the pinned Pi CLI's JSON event stream while retaining plain-text
+output parsing for callers that supply captured text themselves. Each completed
+assistant response contributes its final provider-reported usage once; cumulative
+stream updates and repeated `turn_end` or `agent_end` envelopes are not summed.
+
+Pi reports uncached input, cache reads, cache writes, output, and total tokens.
+`Response#tokens[:input]` is uncached input plus cache reads and cache writes,
+`Response#tokens[:output]` is output, and `Response#tokens[:total]` is Pi's
+reported `totalTokens`. The original cache split is preserved in
+`Response#metadata[:cache_read_tokens]` and `:cache_write_tokens`. If no completed
+assistant response reports usage, `Response#tokens` remains `nil`.
+
+Version availability: the currently published `agent-harness` 0.47.1 predates
+this contract. Paid should adopt the first published release whose changelog
+includes [#644](https://github.com/viamin/agent-harness/issues/644); release
+publication is performed by the repository's release automation after merge.
+
 ## Error Handling
 
 Claude OAuth renewal exposes stable retry/re-login classifications without
