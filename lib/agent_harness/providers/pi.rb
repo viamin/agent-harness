@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rubygems/requirement"
+require_relative "pi/json_event_parser"
 
 module AgentHarness
   module Providers
@@ -155,9 +156,7 @@ module AgentHarness
           file_upload: true,
           vision: true,
           tool_use: true,
-          # Pi's non-interactive CLI currently exposes only text print mode.
-          # Keep JSON mode disabled until the CLI ships a structured output flag.
-          json_mode: false,
+          json_mode: true,
           mcp: false,
           dangerous_mode: false
         }
@@ -178,7 +177,7 @@ module AgentHarness
       def execution_semantics
         {
           prompt_delivery: :flag,
-          output_format: :text,
+          output_format: :jsonl,
           sandbox_aware: false,
           uses_subcommand: false,
           non_interactive_flag: "-p",
@@ -190,12 +189,32 @@ module AgentHarness
 
       protected
 
+      # Parses Pi's structured stream while accepting legacy plain-text output.
+      # Usage is taken only from completed assistant messages, so cumulative
+      # updates and repeated turn/agent terminal envelopes are never summed.
+      def parse_response(result, duration:)
+        parsed = JsonEventParser.parse(result.stdout)
+        base_response = super
+        return base_response unless parsed.envelope
+
+        Response.new(
+          output: parsed.text || "",
+          exit_code: result.exit_code,
+          duration: duration,
+          provider: self.class.provider_name,
+          model: @config.model,
+          tokens: parsed.tokens,
+          metadata: response_metadata(parsed, base_response.metadata),
+          error: response_error(result, parsed, base_response)
+        )
+      end
+
       def build_command(prompt, options)
         runtime = options[:provider_runtime]
         provider = runtime&.api_provider || @config.provider
         model = runtime&.model || @config.model
 
-        cmd = [self.class.binary_name, "--no-session"]
+        cmd = [self.class.binary_name, "--no-session", "--mode", "json"]
         cmd += @config.default_flags if @config.default_flags&.any?
         cmd += runtime.flags if runtime
         cmd += ["--provider", provider] if provider
@@ -208,6 +227,30 @@ module AgentHarness
 
       def default_timeout
         300
+      end
+
+      private
+
+      def response_metadata(parsed, metadata)
+        result = metadata.dup
+        result[:session_id] = parsed.session_id if parsed.session_id
+        result[:num_turns] = parsed.num_turns if parsed.num_turns.positive?
+        return result unless parsed.usage
+
+        result.merge(
+          cache_read_tokens: parsed.usage[:cache_read],
+          cache_write_tokens: parsed.usage[:cache_write]
+        )
+      end
+
+      def response_error(result, parsed, base_response)
+        errors = parsed.errors.dup
+        if base_response.error
+          diagnostic = result.stderr.to_s.strip
+          diagnostic = "Pi CLI exited with status #{result.exit_code}" if diagnostic.empty?
+          errors << diagnostic
+        end
+        errors.empty? ? nil : errors.join("\n")
       end
     end
   end
