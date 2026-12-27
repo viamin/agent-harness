@@ -177,7 +177,12 @@ module AgentHarness
       def execution_semantics
         {
           prompt_delivery: :flag,
-          output_format: :jsonl,
+          # CLI JSON event transport (Pi's `-p` print mode emits a JSONL event
+          # stream on stdout), distinct from the provider's structured-answer
+          # capability (#capabilities json_mode). Declared :json to match the
+          # documented enum and every other JSONL-emitting provider, so
+          # downstream consumers interpret Pi's runs consistently.
+          output_format: :json,
           sandbox_aware: false,
           uses_subcommand: false,
           non_interactive_flag: "-p",

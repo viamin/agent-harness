@@ -111,7 +111,7 @@ RSpec.describe AgentHarness::Providers::Pi do
     describe "#execution_semantics" do
       it "declares structured noninteractive output" do
         expect(provider.execution_semantics).to include(
-          output_format: :jsonl,
+          output_format: :json,
           non_interactive_flag: "-p"
         )
       end
