@@ -96,6 +96,74 @@ module AgentHarness
         /fetching.*model/i
       ].freeze
 
+      # Provider credential-failure vocabulary, grouped by the specific
+      # reason a caller can act on. These patterns describe how the omp CLI
+      # (and the backend it routes to) reports a *provider* credential
+      # problem on its diagnostic stream.
+      #
+      # Unlike the broad COMMON_ERROR_PATTERNS[:auth_expired] set (which
+      # matches a bare /authentication/i anywhere), every pattern here
+      # requires failure context — an expired/invalid session, a login
+      # requirement, or an invalid/missing key. That keeps assistant text
+      # such as "host authentication snapshots" or a quoted example "401"
+      # from being read as a credential failure. The exit-aware
+      # {#classify_credential_failure} contract is what actually decides
+      # when these patterns may be applied.
+      CREDENTIAL_FAILURE_PATTERNS = {
+        expired_session: [
+          /session\s+(?:has\s+)?expired/i,
+          /session.*(?:expired|invalid)/i,
+          /(?:token|credentials?)\s+(?:has\s+|have\s+)?(?:expired|revoked)/i,
+          /(?:token|credentials?).*(?:expired|revoked)/i,
+          /expired.*(?:session|token|credential)/i
+        ].freeze,
+        login_required: [
+          /log(?:ged)?.?in.*required/i,
+          /please\s+log\s*in/i,
+          /not\s+logged\s+in/i,
+          /authentication\s+required/i,
+          /you\s+must\s+(?:log\s*in|authenticate|sign\s*in)/i,
+          /run\s+`?omp\s+login`?/i
+        ].freeze,
+        invalid_key: [
+          /invalid.*api.?key/i,
+          /incorrect.*api.?key/i,
+          /api.?key.*(?:invalid|missing|revoked|not\s+set|not\s+configured)/i,
+          /no\s+api.?key/i,
+          /missing\s+credentials/i,
+          /\bunauthorized\b/i,
+          /\b401\b/
+        ].freeze
+      }.freeze
+
+      # Secret shapes to redact from any diagnostic snippet before it is
+      # attached to a classification as provenance. Diagnostics are treated
+      # as effectively public (logs, run metadata), so key material that a
+      # backend may echo back in an error body must never be retained.
+      SECRET_REDACTION_RULES = [
+        [/sk-[A-Za-z0-9_-]{6,}/, "[REDACTED]"],
+        [/AIza[A-Za-z0-9_-]{10,}/, "[REDACTED]"],
+        [/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/, "[REDACTED]"],
+        [/(bearer\s+)[A-Za-z0-9._-]{8,}/i, '\1[REDACTED]'],
+        [/\b[A-Fa-f0-9]{24,}\b/, "[REDACTED]"]
+      ].freeze
+
+      # Structured verdict returned by {#classify_credential_failure}.
+      #
+      # A +category+ of +nil+ means no provider credential failure was
+      # proven by the evidence; +source+ still records which evidence rule
+      # produced the verdict so callers can reason about provenance.
+      #
+      # When +category+ is +:auth_expired+, +reason+ narrows it to one of
+      # +:expired_session+, +:login_required+, or +:invalid_key+, and
+      # +diagnostic+ carries the sanitized stderr snippet that proved it.
+      CredentialClassification = Struct.new(:category, :reason, :source, :diagnostic) do
+        # @return [Boolean] whether the evidence proves a provider credential failure
+        def credential_failure?
+          !category.nil?
+        end
+      end
+
       class << self
         def provider_name
           :omp
@@ -303,6 +371,14 @@ module AgentHarness
       # (not overridden) so omp's multi-provider backends surface their full
       # credit/balance vocabulary (requires more credits, insufficient
       # balance, spend limit reached, billing limit, etc.).
+      #
+      # NOTE: these are raw phrase patterns, not an exit-aware contract.
+      # Applying them to combined stdout+stderr on a *successful* run
+      # misclassifies assistant text (for example "host authentication
+      # snapshots") as a credential failure. Callers that have a full
+      # execution result (stdout, stderr, exit code) should classify
+      # provider credential failures through {#classify_credential_failure}
+      # instead, which encodes the evidence rules below.
       def error_classification_patterns
         super.merge(
           auth_expired: ERROR_PATTERNS[:auth_expired],
@@ -313,6 +389,55 @@ module AgentHarness
             /log(?:ged)?.?in.*required/i
           ],
           model_not_found: ERROR_PATTERNS[:model_not_found]
+        )
+      end
+
+      # Exit-aware provider credential-failure classification contract.
+      #
+      # This is the OMP-specific contract downstream consumers (e.g. Paid)
+      # should use to decide whether a run proves a *provider* credential
+      # failure, rather than pattern-matching combined output. It separates
+      # provider authentication failures from assistant text, tool results,
+      # and repository content by keying off the evidence each stream
+      # actually carries. The three evidence rules:
+      #
+      # 1. Successful exit — when +exit_code+ is one of
+      #    {#execution_semantics}[:legitimate_exit_codes] (omp: [0]), stdout
+      #    is the assistant's task output: prose, tool results, and
+      #    repository content. It is NEVER a provider diagnostic, so a
+      #    credential failure is never inferred from it — no matter what
+      #    words it contains (a work summary mentioning "host authentication
+      #    snapshots", a quoted 401 body, or an example of expired
+      #    credentials). Returns a non-failure verdict with
+      #    +source: :successful_exit+.
+      #
+      # 2. Explicit provider error — a non-legitimate exit code is omp's
+      #    explicit signal that the request was rejected. Only then is the
+      #    diagnostic stream consulted for a reason.
+      #
+      # 3. stderr diagnostics — omp declares +stderr_is_diagnostic+, so the
+      #    provider's own credential-error vocabulary appears on stderr when
+      #    a run fails. Classification reads ONLY stderr; stdout on a failed
+      #    run may still hold partial assistant/tool/repo text that quotes
+      #    401s or example keys. A matched diagnostic is returned with its
+      #    stderr provenance, sanitized of any secret material the backend
+      #    echoed back.
+      #
+      # @param stdout [String] captured standard output (task output)
+      # @param stderr [String] captured standard error (diagnostic stream)
+      # @param exit_code [Integer] process exit code
+      # @return [CredentialClassification] structured, exit-aware verdict
+      def classify_credential_failure(stdout:, stderr:, exit_code:)
+        return not_credential_failure(:successful_exit) if legitimate_exit_code?(exit_code)
+
+        reason, lines = detect_credential_failure(stderr.to_s)
+        return not_credential_failure(:stderr_diagnostic) unless reason
+
+        CredentialClassification.new(
+          category: :auth_expired,
+          reason: reason,
+          source: :stderr_diagnostic,
+          diagnostic: sanitize_diagnostic(lines)
         )
       end
 
@@ -409,6 +534,40 @@ module AgentHarness
 
       def default_timeout
         300
+      end
+
+      private
+
+      def legitimate_exit_code?(exit_code)
+        (execution_semantics[:legitimate_exit_codes] || [0]).include?(exit_code)
+      end
+
+      def not_credential_failure(source)
+        CredentialClassification.new(category: nil, reason: nil, source: source, diagnostic: nil)
+      end
+
+      def detect_credential_failure(text)
+        CREDENTIAL_FAILURE_PATTERNS.each do |reason, patterns|
+          lines = matching_lines(text, patterns)
+          return [reason, lines] unless lines.empty?
+        end
+        [nil, []]
+      end
+
+      def matching_lines(text, patterns)
+        text.each_line.map(&:chomp).reject(&:empty?).select do |line|
+          patterns.any? { |pattern| line.match?(pattern) }
+        end
+      end
+
+      def sanitize_diagnostic(lines)
+        lines.map { |line| redact_secrets(line.strip) }.join("\n")
+      end
+
+      def redact_secrets(line)
+        SECRET_REDACTION_RULES.reduce(line) do |acc, (pattern, replacement)|
+          acc.gsub(pattern, replacement)
+        end
       end
     end
   end
