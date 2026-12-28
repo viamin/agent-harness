@@ -268,6 +268,142 @@ RSpec.describe AgentHarness::Providers::OhMyPi do
       end
     end
 
+    describe "#classify_credential_failure" do
+      # Regression: Paid run 38574 marked a *successful* omp run auth_expired
+      # because its work summary mentioned "host authentication snapshots" and
+      # the consumer pattern-matched combined output with /authentication/i.
+      context "with a successful exit (stdout is task output)" do
+        it "does not invalidate credentials for a summary mentioning host authentication snapshots" do
+          verdict = provider.classify_credential_failure(
+            stdout: "Merged the branch and ran tests. Captured host authentication snapshots " \
+                    "before the merge so rollbacks stay deterministic.",
+            stderr: "",
+            exit_code: 0
+          )
+
+          expect(verdict.credential_failure?).to be false
+          expect(verdict.category).to be_nil
+          expect(verdict.source).to eq(:successful_exit)
+          expect(verdict.diagnostic).to be_nil
+        end
+
+        it "does not invalidate credentials when stdout quotes a 401 body" do
+          verdict = provider.classify_credential_failure(
+            stdout: %(Added a spec asserting the API returns `{"error":"Unauthorized","status":401}` ) +
+                    "when the token is missing.",
+            stderr: "",
+            exit_code: 0
+          )
+
+          expect(verdict.credential_failure?).to be false
+          expect(verdict.source).to eq(:successful_exit)
+        end
+
+        it "does not invalidate credentials when stdout describes expired credentials as an example" do
+          verdict = provider.classify_credential_failure(
+            stdout: "Documented that an expired session invalidates the stored api key so the " \
+                    "runbook explains how 'your session has expired, please log in again' surfaces.",
+            stderr: "",
+            exit_code: 0
+          )
+
+          expect(verdict.credential_failure?).to be false
+          expect(verdict.source).to eq(:successful_exit)
+        end
+
+        it "does not invalidate credentials for mixed output with banner noise on stderr" do
+          verdict = provider.classify_credential_failure(
+            stdout: "All authentication tests pass; added coverage for the 401 path.",
+            stderr: "Oh My Pi v19.8.14\nBun v1.5.0\nFetching model...",
+            exit_code: 0
+          )
+
+          expect(verdict.credential_failure?).to be false
+          expect(verdict.source).to eq(:successful_exit)
+        end
+      end
+
+      context "with a failed exit and genuine stderr diagnostics" do
+        it "preserves an expired-session diagnostic with sanitized provenance" do
+          verdict = provider.classify_credential_failure(
+            stdout: "",
+            stderr: "Oh My Pi v19.8.14\nError: your session has expired. Please log in again.",
+            exit_code: 1
+          )
+
+          expect(verdict.credential_failure?).to be true
+          expect(verdict.category).to eq(:auth_expired)
+          expect(verdict.reason).to eq(:expired_session)
+          expect(verdict.source).to eq(:stderr_diagnostic)
+          expect(verdict.diagnostic).to eq("Error: your session has expired. Please log in again.")
+        end
+
+        it "preserves a login-required diagnostic" do
+          verdict = provider.classify_credential_failure(
+            stdout: "",
+            stderr: "Error: not logged in. Run `omp login` to authenticate.",
+            exit_code: 1
+          )
+
+          expect(verdict.credential_failure?).to be true
+          expect(verdict.category).to eq(:auth_expired)
+          expect(verdict.reason).to eq(:login_required)
+          expect(verdict.diagnostic).to match(/not logged in/)
+        end
+
+        it "preserves an invalid-key diagnostic and redacts the echoed key" do
+          verdict = provider.classify_credential_failure(
+            stdout: "",
+            stderr: "anthropic: 401 Unauthorized - Incorrect API key provided: sk-ant-abcdef123456789.",
+            exit_code: 1
+          )
+
+          expect(verdict.credential_failure?).to be true
+          expect(verdict.category).to eq(:auth_expired)
+          expect(verdict.reason).to eq(:invalid_key)
+          expect(verdict.diagnostic).to include("[REDACTED]")
+          expect(verdict.diagnostic).not_to include("sk-ant-abcdef123456789")
+        end
+
+        it "reports a non-failure when the failure is not credential-related" do
+          verdict = provider.classify_credential_failure(
+            stdout: "",
+            stderr: "Error: model claude-fake not found",
+            exit_code: 1
+          )
+
+          expect(verdict.credential_failure?).to be false
+          expect(verdict.category).to be_nil
+          expect(verdict.source).to eq(:stderr_diagnostic)
+        end
+      end
+
+      context "with the real supported CLI text output format" do
+        # omp declares output_format: :text; a genuine credential failure is a
+        # plain-text diagnostic on stderr alongside the startup banner, with a
+        # non-zero exit. stdout carries only the (empty here) print-mode reply.
+        it "classifies a text-mode expired-credentials failure from stderr only" do
+          stdout = ""
+          stderr = <<~STDERR
+            Oh My Pi v19.8.14
+            Bun v1.5.0
+            Error: credentials have expired for provider anthropic.
+          STDERR
+
+          verdict = provider.classify_credential_failure(
+            stdout: stdout,
+            stderr: stderr,
+            exit_code: 1
+          )
+
+          expect(verdict.credential_failure?).to be true
+          expect(verdict.reason).to eq(:expired_session)
+          expect(verdict.source).to eq(:stderr_diagnostic)
+          expect(verdict.diagnostic).to eq("Error: credentials have expired for provider anthropic.")
+        end
+      end
+    end
+
     describe "#noisy_error_patterns" do
       it "matches Oh My Pi startup banner noise" do
         patterns = provider.noisy_error_patterns

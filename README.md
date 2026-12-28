@@ -879,6 +879,52 @@ This raises `AgentHarness::UnsupportedAuthFlowError` for `:api_key` providers or
 
 If you currently rescue `NotImplementedError` for unsupported auth URL generation or credential refresh, update that code to rescue `AgentHarness::UnsupportedAuthFlowError` or the broader `AgentHarness::Error` instead.
 
+### Oh My Pi Credential-Failure Classification
+
+Available since **v0.48.0**.
+
+The Oh My Pi (`:omp`) provider exposes an exit-aware classification contract,
+`#classify_credential_failure`, so downstream consumers can decide whether a
+run proves a *provider* credential failure without pattern-matching combined
+output. This separates genuine authentication failures from assistant text,
+tool results, and repository content.
+
+Do **not** apply `error_classification_patterns` (or the broad
+`COMMON_ERROR_PATTERNS[:auth_expired]`, which matches a bare `authentication`
+anywhere) to combined stdout+stderr: a successful run whose work summary
+mentions "host authentication snapshots", quotes a `401` body, or shows an
+example of expired credentials would be misclassified as an auth failure. Use
+the contract below instead:
+
+```ruby
+omp = AgentHarness.provider(:omp)
+
+verdict = omp.classify_credential_failure(
+  stdout: result.stdout,   # assistant task output
+  stderr: result.stderr,   # diagnostic stream
+  exit_code: result.exit_code
+)
+
+if verdict.credential_failure?
+  # verdict.category => :auth_expired
+  # verdict.reason   => :expired_session | :login_required | :invalid_key
+  # verdict.source   => :stderr_diagnostic
+  # verdict.diagnostic => sanitized stderr snippet (secrets redacted)
+  trigger_reauth(verdict)
+end
+```
+
+The contract keys off the evidence each stream actually carries:
+
+| Evidence | Rule |
+| -------- | ---- |
+| **Successful exit** (`exit_code` in `execution_semantics[:legitimate_exit_codes]`, i.e. `[0]`) | stdout is task output — prose, tool results, repository content. A credential failure is **never** inferred from it, regardless of its wording. Returns `source: :successful_exit`. |
+| **Explicit provider error** (non-legitimate exit code) | Oh My Pi's signal that the request was rejected. Only then is the diagnostic stream consulted. |
+| **stderr diagnostics** (`stderr_is_diagnostic`) | On a failed run the provider's credential-error vocabulary appears on stderr. Classification reads **only** stderr; stdout on a failed run may still hold partial assistant/tool/repo text. The returned `diagnostic` is sanitized of any secret material the backend echoed back. |
+
+Genuine expired-session, login-required, and invalid-key diagnostics are
+preserved with their `reason` and a sanitized `diagnostic` provenance string.
+
 ## Provider Health Checks
 
 Pre-flight check that configured providers are registered and authenticated. Reachability and configuration validation depend on provider-specific `health_status` and `validate_config` overrides; providers that don't implement these use safe defaults (healthy / valid).
