@@ -27,6 +27,11 @@ module AgentHarness
         session = new(**options)
         registry_mutex.synchronize do
           cleanup_registry
+          evict_terminal_sessions if registry.length >= MAX_SESSIONS
+          if registry.length >= MAX_SESSIONS
+            raise AuthenticationError.new("Codex device login session limit reached", provider: :codex,
+              error_code: :session_limit_reached)
+          end
           registry[session.id] = [session, Process.clock_gettime(Process::CLOCK_MONOTONIC)]
         end
         session.start
@@ -41,9 +46,9 @@ module AgentHarness
         end
       end
 
-      def initialize(executor: CommandExecutor.new, binary: "codex", timeout: DEFAULT_TIMEOUT,
+      def initialize(executor: nil, binary: "codex", timeout: DEFAULT_TIMEOUT,
         supported_cli_version: SUPPORTED_CLI_VERSION, clock: Time, id_generator: SecureRandom)
-        @executor = executor
+        @executor = executor || AgentHarness.configuration.command_executor
         @binary = binary
         @timeout = validate_timeout(timeout)
         @supported_cli_version = supported_cli_version
@@ -172,7 +177,9 @@ module AgentHarness
         raise AuthenticationError, "missing credentials" unless File.file?(path)
 
         document = JSON.parse(File.binread(path))
-        if document.is_a?(Hash) && (document["OPENAI_API_KEY"] || document["auth_mode"] == "api_key")
+        return [:failed, :malformed_credentials] unless document.is_a?(Hash)
+
+        if document["OPENAI_API_KEY"] || document["auth_mode"] == "api_key"
           return [:failed, :api_key_credentials]
         end
         validate_native!(document)
@@ -185,8 +192,10 @@ module AgentHarness
       end
 
       def validate_native!(document)
+        raise AuthenticationError unless document.is_a?(Hash)
+
         tokens = document["tokens"]
-        unless document.is_a?(Hash) && [nil, "chatgpt"].include?(document["auth_mode"]) &&
+        unless [nil, "chatgpt"].include?(document["auth_mode"]) &&
             document["OPENAI_API_KEY"].nil? && tokens.is_a?(Hash)
           raise AuthenticationError, "not subscription credentials"
         end
@@ -308,7 +317,10 @@ module AgentHarness
         def cleanup_registry
           now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           registry.delete_if { |_id, (_session, created_at)| now - created_at > REGISTRY_TTL }
-          registry.shift while registry.length > MAX_SESSIONS
+        end
+
+        def evict_terminal_sessions
+          registry.delete_if { |_id, (session, _created_at)| session.state != :pending }
         end
       end
     end

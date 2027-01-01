@@ -124,6 +124,40 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     expect(session.status).to include(state: :failed, error_code: :unsupported_cli)
   end
 
+  it "uses the globally configured executor through the public entry point" do
+    executor = executor_for
+    configuration = AgentHarness.configuration
+    expect(configuration).to receive(:command_executor).and_return(executor)
+    allow(AgentHarness::CommandExecutor).to receive(:new).and_return(executor)
+
+    session = AgentHarness.start_codex_device_login
+    session.wait
+
+    expect(executor.homes).to include(a_string_starting_with("/tmp/agent-harness-codex-login-"))
+  end
+
+  it "classifies non-object JSON credentials as malformed" do
+    session = described_class.start(executor: executor_for(document: nil))
+    session.wait
+
+    expect(session.status).to include(state: :failed, error_code: :malformed_credentials)
+  end
+
+  it "rejects a new login when the session registry is full of active sessions" do
+    stub_const("#{described_class}::MAX_SESSIONS", 1)
+    described_class.send(:registry).clear
+    executor = executor_for(wait_for_cancel: true)
+    active = described_class.start(executor: executor)
+
+    expect { described_class.start(executor: executor) }.to raise_error(AgentHarness::AuthenticationError) do |error|
+      expect(error.error_code).to eq(:session_limit_reached)
+    end
+  ensure
+    active&.cancel!
+    active&.wait
+    described_class.send(:registry).clear
+  end
+
   it "reports a provider denial without exposing the CLI response" do
     executor = executor_for(output: "authorization denied: provider detail")
     session = described_class.start(executor: executor)
