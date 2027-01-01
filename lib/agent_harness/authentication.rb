@@ -9,6 +9,7 @@ require "time"
 require "uri"
 
 require_relative "authentication/codex_credential_recovery"
+require_relative "authentication/codex_device_login"
 
 module AgentHarness
   # Authentication management for CLI agent providers
@@ -235,6 +236,17 @@ module AgentHarness
         end
 
         CodexCredentialRecovery.metadata(credential_path: credential_path)
+      end
+
+      # Start an isolated native Codex device login. The returned session can be
+      # polled after the initiating request has ended.
+      def start_codex_device_login(**options)
+        CodexDeviceLogin.start(**options)
+      end
+
+      # Find a previously started device-login session by its token-free ID.
+      def codex_device_login(id)
+        CodexDeviceLogin.find(id)
       end
 
       private

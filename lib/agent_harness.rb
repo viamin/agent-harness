@@ -399,6 +399,16 @@ module AgentHarness
       Authentication.credential_metadata(provider_name, credential_path: credential_path)
     end
 
+    # Start an isolated, asynchronous Codex subscription device login.
+    def start_codex_device_login(**options)
+      Authentication.start_codex_device_login(**options)
+    end
+
+    # Find a previously started Codex device-login session by ID.
+    def codex_device_login(id)
+      Authentication.codex_device_login(id)
+    end
+
     # Check health of all configured providers.
     #
     # Validates each enabled provider through registration, CLI availability,

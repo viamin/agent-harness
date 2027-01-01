@@ -1,0 +1,316 @@
+# frozen_string_literal: true
+
+require "base64"
+require "digest"
+require "fileutils"
+require "json"
+require "securerandom"
+require "tempfile"
+require "tmpdir"
+
+module AgentHarness
+  module Authentication
+    # Provider-owned, asynchronous device login for a fresh Codex CLI store.
+    class CodexDeviceLogin
+      SUPPORTED_CLI_VERSION = "0.180.0"
+      DEFAULT_TIMEOUT = 900
+      MAX_TIMEOUT = 900
+      REGISTRY_TTL = MAX_TIMEOUT + 60
+      MAX_SESSIONS = 100
+      STATES = %i[pending success denied expired cancelled failed].freeze
+      DEVICE_URL = %r{https://[^\s]+/codex/device}
+      DEVICE_CODE = /\b[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+\b/
+
+      attr_reader :id
+
+      def self.start(**options)
+        session = new(**options)
+        registry_mutex.synchronize do
+          cleanup_registry
+          registry[session.id] = [session, Process.clock_gettime(Process::CLOCK_MONOTONIC)]
+        end
+        session.start
+      end
+
+      def self.find(id)
+        return unless id.is_a?(String) && !id.empty?
+
+        registry_mutex.synchronize do
+          cleanup_registry
+          registry[id]&.first
+        end
+      end
+
+      def initialize(executor: CommandExecutor.new, binary: "codex", timeout: DEFAULT_TIMEOUT,
+        supported_cli_version: SUPPORTED_CLI_VERSION, clock: Time, id_generator: SecureRandom)
+        @executor = executor
+        @binary = binary
+        @timeout = validate_timeout(timeout)
+        @supported_cli_version = supported_cli_version
+        @clock = clock
+        @id_generator = id_generator
+        @id = @id_generator.hex(16)
+        @mutex = Mutex.new
+        @state = :pending
+        @status = {id: @id, state: @state}
+        @cancelled = false
+      end
+
+      def start
+        @thread = Thread.new { run }
+        self
+      end
+
+      def status
+        @mutex.synchronize { @status.dup }
+      end
+
+      def state
+        status.fetch(:state)
+      end
+
+      def verification_url
+        status[:verification_url]
+      end
+
+      def user_code
+        status[:user_code]
+      end
+
+      alias_method :poll, :status
+
+      def cancel!
+        @mutex.synchronize do
+          return false unless @state == :pending
+
+          @cancelled = true
+          @status = safe_status(:cancelled)
+          true
+        end
+      end
+
+      def wait
+        @thread&.join
+        self
+      end
+
+      # The only public method that returns native token material.
+      def credentials
+        @mutex.synchronize do
+          unless @state == :success
+            raise AuthenticationError.new("Codex device login is not complete", provider: :codex,
+              error_code: :login_not_complete)
+          end
+
+          deep_copy(@credentials)
+        end
+      end
+
+      # Materialize the secret-bearing result into a caller-selected fresh store.
+      def materialize(path)
+        validate_path(path)
+        native = credentials.fetch(:credentials)
+        directory = File.dirname(path)
+        FileUtils.mkdir_p(directory, mode: 0o700)
+        temporary = Tempfile.new(".auth", directory)
+        begin
+          temporary.write(JSON.pretty_generate(native))
+          temporary.close
+          File.chmod(0o600, temporary.path)
+          File.rename(temporary.path, path)
+        ensure
+          temporary.close!
+        end
+        path
+      rescue IOError, SystemCallError
+        raise AuthenticationError.new("Codex credentials could not be materialized", provider: :codex,
+          error_code: :materialization_failed)
+      end
+
+      private
+
+      def run
+        store = Dir.mktmpdir("agent-harness-codex-login-")
+        FileUtils.chmod(0o700, store)
+        result = execute_login(store)
+        finish(result, store)
+      rescue TimeoutError
+        finish_failure(:expired, :login_expired)
+      rescue
+        finish_failure(:failed, :login_failed)
+      ensure
+        FileUtils.remove_entry_secure(store) if store && File.exist?(store)
+      end
+
+      def execute_login(store)
+        return [:cancelled] if cancelled?
+        return [:failed, :unsupported_cli] unless ensure_supported_cli!
+        output = +""
+        result = @executor.execute([@binary, "login", "--device-auth"], timeout: @timeout,
+          env: isolated_environment(store),
+          on_stdout_chunk: ->(chunk) { capture_output(output, chunk) },
+          on_stderr_chunk: ->(chunk) { capture_output(output, chunk) },
+          cancellation: -> { cancelled? })
+        return [:cancelled] if cancelled?
+        return classify_failure("#{output}#{result.stderr}", result) unless result.success?
+
+        read_credentials(store)
+      rescue Errno::ENOENT
+        [:failed, :unsupported_cli]
+      end
+
+      def ensure_supported_cli!
+        if @executor.respond_to?(:which) && @executor.which(@binary).nil?
+          return false
+        end
+        result = @executor.execute([@binary, "--version"], timeout: 10)
+        result.success? && result.stdout.to_s.match?(/\b#{Regexp.escape(@supported_cli_version)}\b/)
+      end
+
+      def read_credentials(store)
+        path = File.join(store, "auth.json")
+        raise AuthenticationError, "missing credentials" unless File.file?(path)
+
+        document = JSON.parse(File.binread(path))
+        if document.is_a?(Hash) && (document["OPENAI_API_KEY"] || document["auth_mode"] == "api_key")
+          return [:failed, :api_key_credentials]
+        end
+        validate_native!(document)
+        metadata = CodexCredentialRecovery.metadata(credential_path: path)
+        [:success, {credentials: document, metadata: metadata.except(:generation)}]
+      rescue JSON::ParserError, TypeError
+        [:failed, :malformed_credentials]
+      rescue AuthenticationError
+        [:failed, :unusable_credentials]
+      end
+
+      def validate_native!(document)
+        tokens = document["tokens"]
+        unless document.is_a?(Hash) && [nil, "chatgpt"].include?(document["auth_mode"]) &&
+            document["OPENAI_API_KEY"].nil? && tokens.is_a?(Hash)
+          raise AuthenticationError, "not subscription credentials"
+        end
+        raise AuthenticationError unless present?(tokens["account_id"])
+        raise AuthenticationError unless present?(tokens["access_token"]) && present?(tokens["refresh_token"])
+        claims = jwt_claims(tokens["access_token"])
+        auth = claims["https://api.openai.com/auth"]
+        raise AuthenticationError unless auth.is_a?(Hash) && auth["chatgpt_account_id"] == tokens["account_id"]
+        raise AuthenticationError unless auth_expiry(claims["exp"]) > @clock.now
+      end
+
+      def jwt_claims(token)
+        parts = token.to_s.split(".")
+        raise AuthenticationError unless parts.length == 3
+        JSON.parse(Base64.urlsafe_decode64(parts[1].ljust((parts[1].length + 3) / 4 * 4, "=")))
+      rescue ArgumentError, JSON::ParserError
+        raise AuthenticationError
+      end
+
+      def auth_expiry(value)
+        raise AuthenticationError unless value.is_a?(Numeric) && value.finite?
+
+        Time.at(value).utc
+      rescue RangeError
+        raise AuthenticationError
+      end
+
+      def classify_failure(output, result)
+        text = output.downcase
+        return [:denied, :device_auth_denied] if text.include?("denied") || text.include?("cancelled")
+        return [:failed, :device_auth_disabled] if text.include?("not enabled") || text.include?("unknown argument")
+
+        code = (result.exit_code == 127) ? :unsupported_cli : :device_auth_failed
+        [:failed, code]
+      end
+
+      def publish_device_code(output)
+        url = output[DEVICE_URL]
+        code = output.scan(DEVICE_CODE).last
+        return unless url && code
+
+        @mutex.synchronize do
+          return unless @state == :pending
+
+          @status = @status.merge(verification_url: url, user_code: code,
+            expires_at: (@clock.now + @timeout).utc)
+        end
+        output.clear
+      end
+
+      def capture_output(output, chunk)
+        output << chunk.to_s
+        publish_device_code(output)
+      end
+
+      def finish(result, _store)
+        state, payload = result
+        return finish_failure(:cancelled) if state == :cancelled
+        @mutex.synchronize do
+          return if @state != :pending
+
+          if state == :success
+            @credentials = payload
+            @state = :success
+            @status = @status.merge(state: :success, metadata: payload[:metadata])
+          else
+            @state = state
+            @status = safe_status(state, payload)
+          end
+        end
+      end
+
+      def finish_failure(state, code = nil)
+        @mutex.synchronize do
+          return if @state != :pending
+
+          @state = state
+          @status = safe_status(state, code)
+        end
+      end
+
+      def safe_status(state, code = nil)
+        {id: @id, state: state, error_code: code}.compact
+      end
+
+      def isolated_environment(store)
+        {"CODEX_HOME" => store, "HOME" => store, "OPENAI_API_KEY" => nil, "CODEX_ACCESS_TOKEN" => nil}
+      end
+
+      def cancelled?
+        @mutex.synchronize { @cancelled }
+      end
+
+      def validate_timeout(value)
+        raise ArgumentError, "timeout must be positive and at most #{MAX_TIMEOUT} seconds" unless
+          value.is_a?(Numeric) && value.finite? && value.positive? && value <= MAX_TIMEOUT
+
+        value
+      end
+
+      def validate_path(path)
+        raise ArgumentError, "path must be an absolute path" unless path.is_a?(String) && path.start_with?("/")
+      end
+
+      def present?(value) = value.is_a?(String) && !value.strip.empty?
+      def deep_copy(value) = Marshal.load(Marshal.dump(value))
+
+      class << self
+        private
+
+        def registry
+          @registry ||= {}
+        end
+
+        def registry_mutex
+          @registry_mutex ||= Mutex.new
+        end
+
+        def cleanup_registry
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          registry.delete_if { |_id, (_session, created_at)| now - created_at > REGISTRY_TTL }
+          registry.shift while registry.length > MAX_SESSIONS
+        end
+      end
+    end
+  end
+end

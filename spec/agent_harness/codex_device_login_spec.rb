@@ -1,0 +1,143 @@
+# frozen_string_literal: true
+
+require "base64"
+require "fileutils"
+require "tmpdir"
+
+RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
+  let(:tmp_dir) { Dir.mktmpdir }
+  let(:account_id) { "acct-device" }
+
+  after { FileUtils.remove_entry_secure(tmp_dir) if File.exist?(tmp_dir) }
+
+  def jwt(claims)
+    payload = Base64.urlsafe_encode64(JSON.generate(claims), padding: false)
+    "header.#{payload}.signature"
+  end
+
+  def credentials
+    token = jwt("exp" => Time.now.to_i + 3600,
+      "https://api.openai.com/auth" => {"chatgpt_account_id" => account_id, "chatgpt_plan_type" => "plus"})
+    {
+      "auth_mode" => "chatgpt",
+      "OPENAI_API_KEY" => nil,
+      "tokens" => {
+        "account_id" => account_id,
+        "access_token" => token,
+        "refresh_token" => "secret-refresh"
+      }
+    }
+  end
+
+  def executor_for(output: nil, document: credentials, wait_for_cancel: false)
+    Class.new do
+      attr_reader :homes
+
+      define_method(:initialize) { @homes = [] }
+      define_method(:which) { |_binary| "/usr/local/bin/codex" }
+      define_method(:execute) do |command, env: {}, on_stdout_chunk: nil, on_stderr_chunk: nil, cancellation: nil, **|
+        if command == ["codex", "--version"]
+          AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.180.0", stderr: "", exit_code: 0, duration: 0)
+        else
+          @homes << env.fetch("CODEX_HOME")
+          on_stdout_chunk&.call("Open https://auth.openai.com/codex/device and enter ABCD-EFGH\n")
+          if wait_for_cancel
+            sleep 0.01 until cancellation.call
+            return AgentHarness::CommandExecutor::Result.new(stdout: "", stderr: "cancelled", exit_code: 1, duration: 0)
+          end
+          return AgentHarness::CommandExecutor::Result.new(stdout: "", stderr: output.to_s, exit_code: 1, duration: 0) if output
+          FileUtils.mkdir_p(env.fetch("CODEX_HOME"))
+          File.write(File.join(env.fetch("CODEX_HOME"), "auth.json"), JSON.generate(document))
+          AgentHarness::CommandExecutor::Result.new(stdout: output.to_s, stderr: "", exit_code: 0, duration: 0)
+        end
+      end
+    end.new
+  end
+
+  it "returns device instructions immediately and keeps tokens out of status" do
+    session = described_class.start(executor: executor_for)
+    session.wait
+
+    expect(session.status).to include(
+      state: :success,
+      verification_url: "https://auth.openai.com/codex/device",
+      user_code: "ABCD-EFGH"
+    )
+    expect(session.status.to_s).not_to include("secret-refresh")
+    expect(session.credentials.fetch(:credentials).dig("tokens", "refresh_token")).to eq("secret-refresh")
+    expect(AgentHarness.codex_device_login(session.id)).to equal(session)
+  end
+
+  it "isolates concurrent stores and can materialize a fresh native runtime" do
+    executor = executor_for
+    sessions = 2.times.map { described_class.start(executor: executor) }
+    sessions.each(&:wait)
+
+    expect(executor.homes).to contain_exactly(*executor.homes.uniq)
+    expect(executor.homes).to all(satisfy { |home| !File.exist?(home) })
+    path = File.join(tmp_dir, "fresh", "auth.json")
+    sessions.first.materialize(path)
+    metadata = AgentHarness.credential_metadata(:codex, credential_path: path)
+    expect(metadata).to include(billing_mode: :chatgpt_subscription, account_id: account_id, refreshable: true)
+    expect(File.stat(path).mode & 0o777).to eq(0o600)
+
+    refreshed = jwt("exp" => Time.now.to_i + 7200,
+      "https://api.openai.com/auth" => {"chatgpt_account_id" => account_id})
+    stub_request(:post, "https://auth.openai.com/oauth/token").to_return(
+      status: 200, body: JSON.generate("access_token" => refreshed, "refresh_token" => "next-refresh")
+    )
+    result = AgentHarness.exchange_refresh_token(:codex, credential_path: path,
+      expected_generation: metadata.fetch(:generation), expected_account_id: account_id, timeout: 1)
+    expect(result.fetch(:credentials).dig("tokens", "account_id")).to eq(account_id)
+  end
+
+  it "rejects API-key-shaped and malformed native results without returning material" do
+    api_key = credentials.merge("auth_mode" => "api_key", "OPENAI_API_KEY" => "sk-secret")
+    malformed = described_class.start(executor: executor_for(document: api_key))
+    malformed.wait
+    expect(malformed.status).to include(state: :failed, error_code: :api_key_credentials)
+    expect(malformed.status.to_s).not_to include("sk-secret")
+
+    invalid = described_class.start(executor: executor_for(document: {"auth_mode" => "chatgpt"}))
+    invalid.wait
+    expect(invalid.status).to include(state: :failed, error_code: :unusable_credentials)
+  end
+
+  it "reports disabled device authorization and supports cancellation" do
+    disabled_executor = executor_for(output: "device code login is not enabled")
+    session = described_class.start(executor: disabled_executor)
+    session.wait
+    expect(session.status).to include(state: :failed, error_code: :device_auth_disabled)
+
+    cancelling = described_class.start(executor: executor_for(wait_for_cancel: true))
+    expect(cancelling.cancel!).to be true
+    cancelling.wait
+    expect(cancelling.status).to include(state: :cancelled)
+    expect { cancelling.credentials }.to raise_error(AgentHarness::AuthenticationError)
+  end
+
+  it "reports an unsupported CLI without invoking device login" do
+    executor = instance_double(AgentHarness::CommandExecutor, which: nil)
+    expect(executor).not_to receive(:execute)
+    session = described_class.start(executor: executor)
+    session.wait
+    expect(session.status).to include(state: :failed, error_code: :unsupported_cli)
+  end
+
+  it "reports a provider denial without exposing the CLI response" do
+    executor = executor_for(output: "authorization denied: provider detail")
+    session = described_class.start(executor: executor)
+    session.wait
+    expect(session.status).to include(state: :denied, error_code: :device_auth_denied)
+    expect(session.status.to_s).not_to include("provider detail")
+  end
+
+  it "turns a bounded CLI timeout into an actionable expiration" do
+    executor = instance_double(AgentHarness::CommandExecutor, which: "/usr/local/bin/codex")
+    allow(executor).to receive(:execute).and_raise(AgentHarness::TimeoutError, "private diagnostic")
+    session = described_class.start(executor: executor, timeout: 1)
+    session.wait
+    expect(session.status).to include(state: :expired, error_code: :login_expired)
+    expect(session.status.to_s).not_to include("private diagnostic")
+  end
+end
