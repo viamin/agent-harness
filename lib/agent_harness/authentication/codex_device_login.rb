@@ -21,6 +21,7 @@ module AgentHarness
       STATES = %i[pending success denied expired cancelled failed].freeze
       DEVICE_URL = %r{https://[^\s]+/codex/device}
       DEVICE_CODE = /\b[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+\b/
+      ANSI_ESCAPE = /\e\[[0-9;?]*[ -\/]*[@-~]/
 
       attr_reader :id
 
@@ -228,7 +229,7 @@ module AgentHarness
       end
 
       def classify_failure(output, result)
-        text = output.downcase
+        text = strip_ansi(output).downcase
         return [:denied, :device_auth_denied] if text.include?("denied") || text.include?("cancelled")
         return [:failed, :device_auth_disabled] if text.include?("chatgpt login is disabled") ||
           text.include?("not enabled") || text.include?("unknown argument")
@@ -238,8 +239,9 @@ module AgentHarness
       end
 
       def publish_device_code(output)
-        url = provider_device_url(output)
-        code = output.scan(DEVICE_CODE).last
+        text = strip_ansi(output)
+        url = provider_device_url(text)
+        code = text.scan(DEVICE_CODE).last
         return unless url && code
 
         @mutex.synchronize do
@@ -267,6 +269,10 @@ module AgentHarness
       def capture_output(output, chunk)
         output << chunk.to_s
         publish_device_code(output)
+      end
+
+      def strip_ansi(text)
+        text.gsub(ANSI_ESCAPE, "")
       end
 
       def finish(result, _store)
@@ -300,7 +306,8 @@ module AgentHarness
       end
 
       def isolated_environment(store)
-        {"CODEX_HOME" => store, "HOME" => store, "OPENAI_API_KEY" => nil, "CODEX_ACCESS_TOKEN" => nil}
+        {"CODEX_HOME" => store, "HOME" => store, "OPENAI_API_KEY" => nil, "CODEX_API_KEY" => nil,
+         "CODEX_ACCESS_TOKEN" => nil}
       end
 
       def cancelled?

@@ -30,18 +30,24 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
   end
 
   def executor_for(output: nil, document: credentials, wait_for_cancel: false, raise_on_cancel: false,
-    device_url: "https://auth.openai.com/codex/device")
+    device_url: "https://auth.openai.com/codex/device", prompt: nil)
     Class.new do
-      attr_reader :homes, :device_url_seen
+      attr_reader :homes, :device_url_seen, :environments
 
-      define_method(:initialize) { @homes = [] }
+      define_method(:initialize) do
+        @homes = []
+        @environments = []
+      end
       define_method(:which) { |_binary| "/usr/local/bin/codex" }
       define_method(:execute) do |command, env: {}, on_stdout_chunk: nil, on_stderr_chunk: nil, cancellation: nil, **|
         if command == ["codex", "--version"]
           AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.180.0", stderr: "", exit_code: 0, duration: 0)
         else
           @homes << env.fetch("CODEX_HOME")
-          on_stdout_chunk&.call("Open #{device_url} and enter ABCD-EFGH\n")
+          @environments << env
+          Array(prompt || "Open #{device_url} and enter ABCD-EFGH\n").each do |chunk|
+            on_stdout_chunk&.call(chunk)
+          end
           @device_url_seen = true
           if wait_for_cancel
             until cancellation.call
@@ -60,6 +66,22 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     end.new
   end
 
+  # Mirrors the prompt the Codex CLI prints for `codex login --device-auth`,
+  # split so the device URL and the one-time code arrive in separate chunks.
+  def device_code_prompt
+    [
+      "\nWelcome to Codex [v\x1b[90m0.180.0\x1b[0m]\n" \
+        "\x1b[90mOpenAI's command-line coding agent\x1b[0m\n\n" \
+        "Follow these steps to sign in with ChatGPT using device code authorization:\n\n" \
+        "1. Open this link in your browser and sign in to your account\n" \
+        "   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n\n",
+      "2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n" \
+        "   \x1b[94mABCD-EFGH\x1b[0m\n\n" \
+        "\x1b[90mContinue only if you started this login in Codex. " \
+        "If a website or another person gave you this code, cancel.\x1b[0m\n"
+    ]
+  end
+
   it "returns device instructions immediately and keeps tokens out of status" do
     session = described_class.start(executor: executor_for)
     session.wait
@@ -72,6 +94,31 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     expect(session.status.to_s).not_to include("secret-refresh")
     expect(session.credentials.fetch(:credentials).dig("tokens", "refresh_token")).to eq("secret-refresh")
     expect(AgentHarness.codex_device_login(session.id)).to equal(session)
+  end
+
+  it "publishes the device instructions from the ANSI-decorated CLI prompt" do
+    session = described_class.start(executor: executor_for(prompt: device_code_prompt))
+    session.wait
+
+    expect(session.status).to include(
+      state: :success,
+      verification_url: "https://auth.openai.com/codex/device",
+      user_code: "ABCD-EFGH"
+    )
+  end
+
+  it "clears inherited credential environment from the isolated store" do
+    executor = executor_for
+    session = described_class.start(executor: executor)
+    session.wait
+
+    environment = executor.environments.first
+    expect(environment).to include(
+      "HOME" => environment.fetch("CODEX_HOME"),
+      "OPENAI_API_KEY" => nil,
+      "CODEX_API_KEY" => nil,
+      "CODEX_ACCESS_TOKEN" => nil
+    )
   end
 
   it "does not publish a device URL from an untrusted origin" do
@@ -126,7 +173,9 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     session.wait
     expect(session.status).to include(state: :failed, error_code: :device_auth_disabled)
 
-    chatgpt_disabled = described_class.start(executor: executor_for(output: "ChatGPT login is disabled"))
+    chatgpt_disabled = described_class.start(
+      executor: executor_for(output: "ChatGPT login is disabled. Use API key login instead.")
+    )
     chatgpt_disabled.wait
     expect(chatgpt_disabled.status).to include(state: :failed, error_code: :device_auth_disabled)
 

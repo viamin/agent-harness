@@ -34,8 +34,9 @@ existing managed recovery contract.
 
 Every session gets a private mode `0700` temporary `CODEX_HOME` and `HOME`.
 The temporary directory is removed after success, failure, timeout, or
-cancellation. The session also clears inherited `OPENAI_API_KEY` and
-`CODEX_ACCESS_TOKEN` values before starting Codex.
+cancellation. The session also clears inherited `OPENAI_API_KEY`,
+`CODEX_API_KEY`, and `CODEX_ACCESS_TOKEN` values before starting Codex, so an
+API key cannot take precedence over the device login.
 
 ## Opt-in smoke test
 
