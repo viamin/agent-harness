@@ -7,6 +7,7 @@ require "json"
 require "securerandom"
 require "tempfile"
 require "tmpdir"
+require "uri"
 
 module AgentHarness
   module Authentication
@@ -235,7 +236,7 @@ module AgentHarness
       end
 
       def publish_device_code(output)
-        url = output[DEVICE_URL]
+        url = provider_device_url(output)
         code = output.scan(DEVICE_CODE).last
         return unless url && code
 
@@ -246,6 +247,19 @@ module AgentHarness
             expires_at: (@clock.now + @timeout).utc)
         end
         output.clear
+      end
+
+      def provider_device_url(output)
+        candidate = output[DEVICE_URL]
+        return unless candidate
+
+        uri = URI.parse(candidate)
+        return unless uri.scheme == "https" && uri.host == "auth.openai.com" &&
+          uri.port == 443 && uri.path == "/codex/device" && uri.user.nil? && uri.password.nil?
+
+        candidate
+      rescue URI::InvalidURIError
+        nil
       end
 
       def capture_output(output, chunk)

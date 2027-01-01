@@ -29,9 +29,10 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     }
   end
 
-  def executor_for(output: nil, document: credentials, wait_for_cancel: false, raise_on_cancel: false)
+  def executor_for(output: nil, document: credentials, wait_for_cancel: false, raise_on_cancel: false,
+    device_url: "https://auth.openai.com/codex/device")
     Class.new do
-      attr_reader :homes
+      attr_reader :homes, :device_url_seen
 
       define_method(:initialize) { @homes = [] }
       define_method(:which) { |_binary| "/usr/local/bin/codex" }
@@ -40,7 +41,8 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
           AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.180.0", stderr: "", exit_code: 0, duration: 0)
         else
           @homes << env.fetch("CODEX_HOME")
-          on_stdout_chunk&.call("Open https://auth.openai.com/codex/device and enter ABCD-EFGH\n")
+          on_stdout_chunk&.call("Open #{device_url} and enter ABCD-EFGH\n")
+          @device_url_seen = true
           if wait_for_cancel
             until cancellation.call
               Thread.pass
@@ -70,6 +72,17 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     expect(session.status.to_s).not_to include("secret-refresh")
     expect(session.credentials.fetch(:credentials).dig("tokens", "refresh_token")).to eq("secret-refresh")
     expect(AgentHarness.codex_device_login(session.id)).to equal(session)
+  end
+
+  it "does not publish a device URL from an untrusted origin" do
+    executor = executor_for(wait_for_cancel: true, device_url: "https://attacker.example/codex/device")
+    session = described_class.start(executor: executor)
+    Thread.pass until executor.device_url_seen
+
+    expect(session.status).not_to have_key(:verification_url)
+
+    expect(session.cancel!).to be true
+    session.wait
   end
 
   it "isolates concurrent stores and can materialize a fresh native runtime" do
