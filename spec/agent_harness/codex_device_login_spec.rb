@@ -29,7 +29,7 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     }
   end
 
-  def executor_for(output: nil, document: credentials, wait_for_cancel: false)
+  def executor_for(output: nil, document: credentials, wait_for_cancel: false, raise_on_cancel: false)
     Class.new do
       attr_reader :homes
 
@@ -42,7 +42,11 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
           @homes << env.fetch("CODEX_HOME")
           on_stdout_chunk&.call("Open https://auth.openai.com/codex/device and enter ABCD-EFGH\n")
           if wait_for_cancel
-            sleep 0.01 until cancellation.call
+            until cancellation.call
+              Thread.pass
+            end
+            raise AgentHarness::CancelledError if raise_on_cancel
+
             return AgentHarness::CommandExecutor::Result.new(stdout: "", stderr: "cancelled", exit_code: 1, duration: 0)
           end
           return AgentHarness::CommandExecutor::Result.new(stdout: "", stderr: output.to_s, exit_code: 1, duration: 0) if output
@@ -114,6 +118,16 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     cancelling.wait
     expect(cancelling.status).to include(state: :cancelled)
     expect { cancelling.credentials }.to raise_error(AgentHarness::AuthenticationError)
+  end
+
+  it "normalizes the production cancellation exception into a cancelled state" do
+    session = described_class.start(executor: executor_for(wait_for_cancel: true, raise_on_cancel: true))
+    expect(session.cancel!).to be true
+
+    session.wait
+
+    expect(session.status).to include(state: :cancelled)
+    expect(session.status).not_to include(error_code: :login_failed)
   end
 
   it "reports an unsupported CLI without invoking device login" do

@@ -162,6 +162,8 @@ module AgentHarness
         read_credentials(store)
       rescue Errno::ENOENT
         [:failed, :unsupported_cli]
+      rescue CancelledError
+        [:cancelled]
       end
 
       def ensure_supported_cli!
