@@ -188,4 +188,15 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     expect(session.status).to include(state: :expired, error_code: :login_expired)
     expect(session.status.to_s).not_to include("private diagnostic")
   end
+
+  it "bounds the CLI version probe by a short login timeout" do
+    executor = instance_double(AgentHarness::CommandExecutor, which: "/usr/local/bin/codex")
+    allow(executor).to receive(:execute).with(["codex", "--version"], timeout: 1)
+      .and_raise(AgentHarness::TimeoutError, "private diagnostic")
+    session = described_class.start(executor: executor, timeout: 1)
+    session.wait
+
+    expect(session.status).to include(state: :expired, error_code: :login_expired)
+    expect(session.status.to_s).not_to include("private diagnostic")
+  end
 end

@@ -170,7 +170,7 @@ module AgentHarness
         if @executor.respond_to?(:which) && @executor.which(@binary).nil?
           return false
         end
-        result = @executor.execute([@binary, "--version"], timeout: 10)
+        result = @executor.execute([@binary, "--version"], timeout: [@timeout, 10].min)
         result.success? && result.stdout.to_s.match?(/\b#{Regexp.escape(@supported_cli_version)}\b/)
       end
 
