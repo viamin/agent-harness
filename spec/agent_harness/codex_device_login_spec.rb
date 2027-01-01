@@ -126,6 +126,10 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     session.wait
     expect(session.status).to include(state: :failed, error_code: :device_auth_disabled)
 
+    chatgpt_disabled = described_class.start(executor: executor_for(output: "ChatGPT login is disabled"))
+    chatgpt_disabled.wait
+    expect(chatgpt_disabled.status).to include(state: :failed, error_code: :device_auth_disabled)
+
     cancelling = described_class.start(executor: executor_for(wait_for_cancel: true))
     expect(cancelling.cancel!).to be true
     cancelling.wait

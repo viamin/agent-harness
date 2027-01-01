@@ -230,7 +230,8 @@ module AgentHarness
       def classify_failure(output, result)
         text = output.downcase
         return [:denied, :device_auth_denied] if text.include?("denied") || text.include?("cancelled")
-        return [:failed, :device_auth_disabled] if text.include?("not enabled") || text.include?("unknown argument")
+        return [:failed, :device_auth_disabled] if text.include?("chatgpt login is disabled") ||
+          text.include?("not enabled") || text.include?("unknown argument")
 
         code = (result.exit_code == 127) ? :unsupported_cli : :device_auth_failed
         [:failed, code]
