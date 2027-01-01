@@ -151,6 +151,7 @@ module AgentHarness
       def execute_login(store)
         return [:cancelled] if cancelled?
         return [:failed, :unsupported_cli] unless ensure_supported_cli!
+        return [:cancelled] if cancelled?
         output = +""
         result = @executor.execute([@binary, "login", "--device-auth"], timeout: @timeout,
           env: isolated_environment(store),

@@ -212,4 +212,34 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     expect(session.status).to include(state: :expired, error_code: :login_expired)
     expect(session.status.to_s).not_to include("private diagnostic")
   end
+
+  it "does not start device login when cancelled during the CLI version probe" do
+    probe_started = Queue.new
+    release_probe = Queue.new
+    executor = Class.new do
+      attr_reader :login_invoked
+
+      define_method(:which) { |_binary| "/usr/local/bin/codex" }
+      define_method(:execute) do |command, **|
+        if command == ["codex", "--version"]
+          probe_started << true
+          release_probe.pop
+          AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.180.0", stderr: "", exit_code: 0, duration: 0)
+        else
+          @login_invoked = true
+          raise "device login should not be invoked after cancellation"
+        end
+      end
+    end.new
+
+    session = described_class.start(executor: executor)
+    probe_started.pop
+    expect(session.cancel!).to be true
+    release_probe << true
+
+    session.wait
+
+    expect(executor.login_invoked).to be_nil
+    expect(session.status).to include(state: :cancelled)
+  end
 end
