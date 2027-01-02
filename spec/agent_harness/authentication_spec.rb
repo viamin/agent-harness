@@ -604,7 +604,8 @@ RSpec.describe AgentHarness::Authentication do
         exchange_code: false,
         refresh: false,
         exchange: true,
-        managed_oauth_recovery: true
+        managed_oauth_recovery: true,
+        device_login: true
       )
     end
 

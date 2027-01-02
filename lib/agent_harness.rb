@@ -399,6 +399,57 @@ module AgentHarness
       Authentication.credential_metadata(provider_name, credential_path: credential_path)
     end
 
+    # Start an isolated, asynchronous Codex subscription device login.
+    #
+    # The returned session runs +codex login --device-auth+ in a private
+    # temporary +CODEX_HOME+/+HOME+ so the operator's existing CLI
+    # credentials are not touched. Callers poll +status+ until
+    # +:verification_url+ and +:user_code+ are published, hand them to the
+    # browser step, and recover the session from a later request in the
+    # same process via {codex_device_login}.
+    #
+    # @option options [Numeric] :timeout bounded login deadline in seconds
+    #   (default 900, maximum 900)
+    # @option options [#execute, #which] :executor command executor used to
+    #   invoke Codex; defaults to +AgentHarness.configuration.command_executor+
+    # @option options [String] :binary Codex CLI binary name (default "codex")
+    # @option options [#now] :clock clock used for expiry calculations
+    # @option options [#hex] :id_generator source of the session id
+    # @return [AgentHarness::Authentication::CodexDeviceLogin] session that
+    #   exposes +status+/+poll+, +wait+, +credentials+, +materialize+, and
+    #   +cancel!+
+    # @raise [AgentHarness::AuthenticationError] when the in-memory session
+    #   registry is full (+error_code: :session_limit_reached+) or when the
+    #   configured executor runs commands inside a container
+    #   (+error_code: :sandboxed_executor_unsupported+), because the isolated
+    #   credential store is host-local
+    # @raise [ArgumentError] when +:timeout+ is not a positive finite number
+    #   no greater than the maximum of 900 seconds
+    def start_codex_device_login(**options)
+      Authentication.start_codex_device_login(**options)
+    end
+
+    # Find a previously started Codex device-login session by ID.
+    #
+    # The registry is in-process only, so the lookup can only recover a
+    # session started in the same Ruby process (and within the in-memory
+    # TTL). Unknown or expired ids raise
+    # {AgentHarness::AuthenticationError} with
+    # +error_code: :login_session_unknown+.
+    #
+    # @param id [String] the token-free session id returned by
+    #   {start_codex_device_login}
+    # @return [AgentHarness::Authentication::CodexDeviceLogin] the live
+    #   session; use +status+/+poll+ to observe progress, +wait+ to block
+    #   until the session reaches a terminal state, +credentials+ to read
+    #   the native subscription credentials after success, +materialize+
+    #   to write them to a caller-owned fresh store, or +cancel!+ to abort
+    # @raise [AgentHarness::AuthenticationError] when +id+ is not a
+    #   recognised in-process session id
+    def codex_device_login(id)
+      Authentication.codex_device_login(id)
+    end
+
     # Check health of all configured providers.
     #
     # Validates each enabled provider through registration, CLI availability,
