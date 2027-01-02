@@ -413,15 +413,16 @@ module AgentHarness
     # @option options [#execute, #which] :executor command executor used to
     #   invoke Codex; defaults to +AgentHarness.configuration.command_executor+
     # @option options [String] :binary Codex CLI binary name (default "codex")
-    # @option options [String] :supported_cli_version minimum/exact Codex CLI
-    #   version the device-auth flow was verified against
     # @option options [#now] :clock clock used for expiry calculations
     # @option options [#hex] :id_generator source of the session id
     # @return [AgentHarness::Authentication::CodexDeviceLogin] session that
     #   exposes +status+/+poll+, +wait+, +credentials+, +materialize+, and
     #   +cancel!+
     # @raise [AgentHarness::AuthenticationError] when the in-memory session
-    #   registry is full (+error_code: :session_limit_reached+)
+    #   registry is full (+error_code: :session_limit_reached+) or when the
+    #   configured executor runs commands inside a container
+    #   (+error_code: :sandboxed_executor_unsupported+), because the isolated
+    #   credential store is host-local
     # @raise [ArgumentError] when +:timeout+ is not a positive finite number
     #   no greater than the maximum of 900 seconds
     def start_codex_device_login(**options)

@@ -41,7 +41,7 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
       define_method(:which) { |_binary| "/usr/local/bin/codex" }
       define_method(:execute) do |command, env: {}, on_stdout_chunk: nil, on_stderr_chunk: nil, cancellation: nil, **|
         if command == ["codex", "--version"]
-          AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.180.0", stderr: "", exit_code: 0, duration: 0)
+          AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.149.1", stderr: "", exit_code: 0, duration: 0)
         else
           @homes << env.fetch("CODEX_HOME")
           @environments << env
@@ -70,7 +70,7 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
   # split so the device URL and the one-time code arrive in separate chunks.
   def device_code_prompt
     [
-      "\nWelcome to Codex [v\x1b[90m0.180.0\x1b[0m]\n" \
+      "\nWelcome to Codex [v\x1b[90m0.149.1\x1b[0m]\n" \
         "\x1b[90mOpenAI's command-line coding agent\x1b[0m\n\n" \
         "Follow these steps to sign in with ChatGPT using device code authorization:\n\n" \
         "1. Open this link in your browser and sign in to your account\n" \
@@ -80,6 +80,64 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
         "\x1b[90mContinue only if you started this login in Codex. " \
         "If a website or another person gave you this code, cancel.\x1b[0m\n"
     ]
+  end
+
+  it "accepts the provider-supported CLI version and completes the login" do
+    session = described_class.start(executor: executor_for)
+    session.wait
+
+    expect(session.status).to include(state: :success)
+  end
+
+  it "rejects a CLI version outside the provider's supported requirement" do
+    executor = Class.new do
+      attr_reader :login_invoked
+
+      define_method(:which) { |_binary| "/usr/local/bin/codex" }
+      define_method(:execute) do |command, **|
+        if command == ["codex", "--version"]
+          AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.150.0", stderr: "", exit_code: 0, duration: 0)
+        else
+          @login_invoked = true
+          raise "device login should not run for an unsupported CLI version"
+        end
+      end
+    end.new
+
+    session = described_class.start(executor: executor)
+    session.wait
+
+    expect(executor.login_invoked).to be_nil
+    expect(session.status).to include(state: :failed, error_code: :unsupported_cli)
+  end
+
+  it "reports a provider denial without exposing the CLI response" do
+    executor = executor_for(output: "Error logging in with device code: device auth failed with status 400")
+    session = described_class.start(executor: executor)
+    session.wait
+    expect(session.status).to include(state: :denied, error_code: :device_auth_denied)
+    expect(session.status.to_s).not_to include("device auth failed with status")
+  end
+
+  it "classifies the CLI's own device-code window timeout as an expiration" do
+    executor = executor_for(output: "Error logging in with device code: device auth timed out after 15 minutes")
+    session = described_class.start(executor: executor)
+    session.wait
+    expect(session.status).to include(state: :expired, error_code: :login_expired)
+  end
+
+  it "rejects a container executor because the isolated store is host-local" do
+    docker_executor = instance_double(AgentHarness::DockerCommandExecutor)
+    allow(docker_executor).to receive(:is_a?).with(AgentHarness::DockerCommandExecutor).and_return(true)
+    allow(docker_executor).to receive(:which).with("codex").and_return("/usr/local/bin/codex")
+    allow(docker_executor).to receive(:execute)
+
+    expect { described_class.start(executor: docker_executor) }
+      .to raise_error(AgentHarness::AuthenticationError) do |error|
+        expect(error.provider).to eq(:codex)
+        expect(error.error_code).to eq(:sandboxed_executor_unsupported)
+      end
+    expect(docker_executor).not_to have_received(:execute)
   end
 
   it "returns device instructions immediately and keeps tokens out of status" do
@@ -289,7 +347,7 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
         if command == ["codex", "--version"]
           probe_started << true
           release_probe.pop
-          AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.180.0", stderr: "", exit_code: 0, duration: 0)
+          AgentHarness::CommandExecutor::Result.new(stdout: "codex-cli 0.149.1", stderr: "", exit_code: 0, duration: 0)
         else
           @login_invoked = true
           raise "device login should not be invoked after cancellation"

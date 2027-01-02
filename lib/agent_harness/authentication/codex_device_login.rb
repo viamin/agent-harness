@@ -13,7 +13,6 @@ module AgentHarness
   module Authentication
     # Provider-owned, asynchronous device login for a fresh Codex CLI store.
     class CodexDeviceLogin
-      SUPPORTED_CLI_VERSION = "0.180.0"
       DEFAULT_TIMEOUT = 900
       MAX_TIMEOUT = 900
       REGISTRY_TTL = MAX_TIMEOUT + 60
@@ -22,6 +21,7 @@ module AgentHarness
       DEVICE_URL = %r{https://[^\s]+/codex/device}
       DEVICE_CODE = /\b[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+\b/
       ANSI_ESCAPE = /\e\[[0-9;?]*[ -\/]*[@-~]/
+      CLI_VERSION = /(\d+\.\d+\.\d+)/
 
       attr_reader :id
 
@@ -49,11 +49,11 @@ module AgentHarness
       end
 
       def initialize(executor: nil, binary: "codex", timeout: DEFAULT_TIMEOUT,
-        supported_cli_version: SUPPORTED_CLI_VERSION, clock: Time, id_generator: SecureRandom)
+        clock: Time, id_generator: SecureRandom)
         @executor = executor || AgentHarness.configuration.command_executor
+        reject_sandboxed_executor!
         @binary = binary
         @timeout = validate_timeout(timeout)
-        @supported_cli_version = supported_cli_version
         @clock = clock
         @id_generator = id_generator
         @id = @id_generator.hex(16)
@@ -169,12 +169,32 @@ module AgentHarness
         [:cancelled]
       end
 
+      # The device-auth prompt and auth.json shape are stable across the
+      # provider's supported CLI range, so the gate is derived from the
+      # provider's single SUPPORTED_CLI_REQUIREMENT oracle rather than a
+      # second version constant that could drift from the installed pin.
       def ensure_supported_cli!
         if @executor.respond_to?(:which) && @executor.which(@binary).nil?
           return false
         end
         result = @executor.execute([@binary, "--version"], timeout: [@timeout, 10].min)
-        result.success? && result.stdout.to_s.match?(/\b#{Regexp.escape(@supported_cli_version)}\b/)
+        return false unless result.success?
+
+        version = parse_cli_version(result)
+        version && cli_version_requirement.satisfied_by?(version)
+      end
+
+      def parse_cli_version(result)
+        version_string = [result.stdout, result.stderr].join("\n")[CLI_VERSION, 1]
+        return nil unless version_string
+
+        Gem::Version.new(version_string)
+      rescue ArgumentError
+        nil
+      end
+
+      def cli_version_requirement
+        AgentHarness::Providers::Codex::SUPPORTED_CLI_REQUIREMENT
       end
 
       def read_credentials(store)
@@ -228,14 +248,35 @@ module AgentHarness
         raise AuthenticationError
       end
 
+      # The real CLI never prints "denied": the token poll treats 403/404 as
+      # pending, reports its 15-minute window as "device auth timed out", and
+      # surfaces every other provider rejection as "device auth failed with
+      # status {status}" without the response body. That message is therefore
+      # classified as a denial, and the timeout as an expiration.
       def classify_failure(output, result)
         text = strip_ansi(output).downcase
-        return [:denied, :device_auth_denied] if text.include?("denied") || text.include?("cancelled")
+        return [:denied, :device_auth_denied] if device_auth_denial?(text)
+        return [:expired, :login_expired] if text.include?("device auth timed out")
         return [:failed, :device_auth_disabled] if text.include?("chatgpt login is disabled") ||
           text.include?("not enabled") || text.include?("unknown argument")
 
         code = (result.exit_code == 127) ? :unsupported_cli : :device_auth_failed
         [:failed, code]
+      end
+
+      def device_auth_denial?(text)
+        text.include?("denied") || text.include?("cancelled") ||
+          text.include?("device auth failed with status")
+      end
+
+      def reject_sandboxed_executor!
+        return unless @executor.is_a?(AgentHarness::DockerCommandExecutor)
+
+        raise AuthenticationError.new(
+          "Codex device login requires a host-local executor: a container executor writes the isolated " \
+          "credentials inside the container, where this session cannot read them back",
+          provider: :codex, error_code: :sandboxed_executor_unsupported
+        )
       end
 
       def publish_device_code(output)

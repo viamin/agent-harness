@@ -2,8 +2,10 @@
 
 `AgentHarness.start_codex_device_login` starts the supported native Codex CLI
 device flow without using the operator's existing `HOME` or `CODEX_HOME`.
-The current supported CLI is **0.180.0** and the command is
-`codex login --device-auth`.
+The flow requires the Codex CLI version supported by the provider
+(`Providers::Codex::SUPPORTED_CLI_VERSION`, currently 0.149.1 — the same
+requirement that governs `installation_contract` and the vendor pin) and the
+command is `codex login --device-auth`.
 
 The call is intentionally asynchronous:
 
@@ -50,6 +52,14 @@ While the user completes the browser step, `status` contains `:pending`,
 `:malformed_credentials`, or `:api_key_credentials`. Status never contains
 tokens, device-auth identifiers, raw CLI output, or provider responses.
 
+The CLI does not distinguish a user denial from other provider poll
+failures: `codex login --device-auth` reports every non-pending token-poll
+rejection as `device auth failed with status {status}` (the provider's error
+body is not printed), so that output is classified as `:denied` with
+`:device_auth_denied`. The CLI's own 15-minute device-code window reports
+`device auth timed out`, which is classified as `:expired` with
+`:login_expired`.
+
 `credentials` returns `{ credentials:, metadata: }` only after success. The
 native credential document is checked for ChatGPT subscription mode, matching
 account identity, a future access-token expiry, and a reusable refresh token.
@@ -64,11 +74,20 @@ cancellation. The session also clears inherited `OPENAI_API_KEY`,
 `CODEX_API_KEY`, and `CODEX_ACCESS_TOKEN` values before starting Codex, so an
 API key cannot take precedence over the device login.
 
+Because that temporary store is host-local, the flow requires a host-local
+executor. Starting a session with `AgentHarness::DockerCommandExecutor`
+raises `AgentHarness::AuthenticationError` with
+`error_code: :sandboxed_executor_unsupported`: `docker exec` would write
+`auth.json` inside the container, where the session cannot read it back, so a
+successful subscription login would be misreported. Configure a plain
+`AgentHarness::CommandExecutor` (the default) for the process that starts
+device logins.
+
 ## Opt-in smoke test
 
-On a machine with Codex CLI **0.180.0** installed, run the following only with
-an account authorized to sign in. Do not print or persist `credentials` or the
-native file outside the isolated destination:
+On a machine with the supported Codex CLI version (currently 0.149.1) installed,
+run the following only with an account authorized to sign in. Do not print or
+persist `credentials` or the native file outside the isolated destination:
 
 ```ruby
 require "fileutils"
