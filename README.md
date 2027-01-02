@@ -824,6 +824,10 @@ AgentHarness.auth_capabilities(:codex)
 # => { auth_type: :api_key, auth_url: false, exchange_code: false,
 #      refresh: false, exchange: true, managed_oauth_recovery: true,
 #      device_login: true }
+
+AgentHarness.auth_capabilities(:gemini)
+# => { auth_type: :oauth, auth_url: false, exchange_code: false,
+#      refresh: false, exchange: true }
 ```
 
 Codex's `exchange` capability is the explicit, bounded managed-credential contract,
@@ -836,6 +840,11 @@ asynchronous subscription-login session described in
 initiating caller uses `AgentHarness.start_codex_device_login` to obtain a
 session id and `AgentHarness.codex_device_login(id)` to recover it from a later
 request within the same process.
+
+Gemini's `exchange` capability renews one explicitly selected native Gemini CLI
+OAuth credential using an explicit Google OAuth client identity. See
+[Gemini OAuth Credential Renewal](docs/gemini-oauth-renewal.md) for generation,
+deadline, serialization, and error contracts.
 
 Provider aliases are resolved the same way as other auth APIs, so `:anthropic` reports the same capabilities as `:claude`. Unknown providers raise `AgentHarness::ProviderNotFoundError`, matching `auth_url` and `refresh_auth` provider lookup behavior.
 

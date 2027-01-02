@@ -383,7 +383,7 @@ module AgentHarness
     # @param provider_name [Symbol] the provider name
     # @param options [Hash] provider-specific renewal options
     # @option options [Numeric] :timeout finite network timeout in seconds (Claude: 10 by default, maximum 60)
-    # @return [Hash] credential in claudeAiOauth shape
+    # @return [Hash] provider-native refreshed credential and expiry metadata
     # @raise [UnsupportedAuthFlowError] if provider doesn't support token exchange
     # @raise [AuthenticationError] if refresh material is missing or unrecoverable
     # @raise [CredentialRefreshError] for classified transient or malformed renewal failures
@@ -394,7 +394,7 @@ module AgentHarness
     # Inspect explicitly selected native credentials without returning token material.
     # @param provider_name [Symbol] provider name
     # @param credential_path [String] absolute native credential file path
-    # @return [Hash] identity, expiry, billing mode, refreshability, and generation
+    # @return [Hash] provider-owned token-free expiry, refreshability, identity (when available), and generation
     def credential_metadata(provider_name, credential_path:)
       Authentication.credential_metadata(provider_name, credential_path: credential_path)
     end
