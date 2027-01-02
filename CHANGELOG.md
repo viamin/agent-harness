@@ -18,6 +18,29 @@
 
 * close the RDR-072 upstream epic from #437's retained-scope evidence while keeping unpublished capabilities and downstream adoption behind their explicit release and integration gates ([#430](https://github.com/viamin/agent-harness/issues/430)).
 
+## [0.48.0](https://github.com/viamin/agent-harness/compare/agent-harness/v0.47.1...agent-harness/v0.48.0) (2027-01-02)
+
+
+### Features
+
+* **auth:** expose isolated Codex subscription device login for headless clients ([#658](https://github.com/viamin/agent-harness/issues/658)) ([cf7c719](https://github.com/viamin/agent-harness/commit/cf7c719ef9ef2561ba4dd087f6d54c2ffb13affc))
+* **pi:** report per-run token usage from Pi coding agent execution ([#645](https://github.com/viamin/agent-harness/issues/645)) ([43e191e](https://github.com/viamin/agent-harness/commit/43e191e2815ff182bd1e9ee871a5a272f5a87d86))
+
+
+### Bug Fixes
+
+* **deps-dev:** bump @anthropic-ai/claude-code from 2.1.352 to 2.1.358 in /vendor/pins/claude ([#652](https://github.com/viamin/agent-harness/issues/652)) ([ec7ed76](https://github.com/viamin/agent-harness/commit/ec7ed763d0edf6cd0492300ea354f964acf76aef))
+* **deps-dev:** bump @kilocode/cli from 7.9.3 to 7.11.3 in /vendor/pins/kilocode ([#650](https://github.com/viamin/agent-harness/issues/650)) ([fe5d0f5](https://github.com/viamin/agent-harness/commit/fe5d0f5515a5a1f5d71a186ec4fbfe15f42d1bea))
+* **deps-dev:** bump @oh-my-pi/pi-coding-agent from 19.7.1 to 19.8.14 in /vendor/pins/omp ([#651](https://github.com/viamin/agent-harness/issues/651)) ([2f67cdf](https://github.com/viamin/agent-harness/commit/2f67cdfc45e8d4f65eff70c7ab71edc27b16c57d))
+* **deps-dev:** bump bun from 1.4.5 to 1.5.0 in /vendor/pins/omp ([#653](https://github.com/viamin/agent-harness/issues/653)) ([e1a5e49](https://github.com/viamin/agent-harness/commit/e1a5e49eb9e7023ee51001dd624d3779ec8e1d17))
+* **omp:** distinguish successful task output from credential failures ([#655](https://github.com/viamin/agent-harness/issues/655)) ([43861a5](https://github.com/viamin/agent-harness/commit/43861a565c8ae8d3db671a3cb34324edb3feb777))
+
+
+### Dependencies
+
+* **deps-dev:** update webmock requirement from ~&gt; 5.0 to ~&gt; 6.0 ([#649](https://github.com/viamin/agent-harness/issues/649)) ([b61c26b](https://github.com/viamin/agent-harness/commit/b61c26b6f2f9d0c35952ff61913eed940e17abe2))
+* **deps:** bump ruby_llm from 2.2.3 to 2.3.0 in the minor-updates group across 1 directory ([#647](https://github.com/viamin/agent-harness/issues/647)) ([81409ad](https://github.com/viamin/agent-harness/commit/81409adbd8a4dd333093223cc7dc513917a4129d))
+
 ## [0.47.1](https://github.com/viamin/agent-harness/compare/agent-harness/v0.47.0...agent-harness/v0.47.1) (2026-12-24)
 
 
