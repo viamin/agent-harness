@@ -822,16 +822,56 @@ AgentHarness.refresh_auth_supported?(:codex)
 
 AgentHarness.auth_capabilities(:codex)
 # => { auth_type: :api_key, auth_url: false, exchange_code: false,
-#      refresh: false, exchange: true, managed_oauth_recovery: true }
+#      refresh: false, exchange: true, managed_oauth_recovery: true,
+#      device_login: true }
 ```
 
 Codex's `exchange` capability is the explicit, bounded managed-credential contract,
-not an interactive login or API-key refresh. See
+not an API-key refresh. See
 [Codex Managed Credential Recovery](docs/codex-managed-credential-recovery.md) for
 the required native store, generation, identity, deadline, error categories, and
-authorized live-check procedure.
+authorized live-check procedure. The `device_login` capability exposes the
+asynchronous subscription-login session described in
+[Isolated Codex subscription device login](docs/codex-device-login.md); the
+initiating caller uses `AgentHarness.start_codex_device_login` to obtain a
+session id and `AgentHarness.codex_device_login(id)` to recover it from a later
+request within the same process.
 
 Provider aliases are resolved the same way as other auth APIs, so `:anthropic` reports the same capabilities as `:claude`. Unknown providers raise `AgentHarness::ProviderNotFoundError`, matching `auth_url` and `refresh_auth` provider lookup behavior.
+
+### Isolated Codex subscription device login
+
+For Codex, where `auth_capabilities(:codex)[:device_login]` is `true`, the
+initiating caller can start an asynchronous subscription-login session that
+runs the supported native Codex CLI (`codex login --device-auth`) in a
+private temporary `CODEX_HOME`/`HOME`:
+
+```ruby
+login = AgentHarness.start_codex_device_login(timeout: 900)
+# Poll `status` until the provider's device instructions are published
+# (they arrive after the CLI prints its device prompt).
+loop do
+  current = login.status
+  break if current[:verification_url] && current[:user_code]
+  raise current.inspect unless current.fetch(:state) == :pending
+  sleep 0.1
+end
+published = login.status
+# Hand `published.fetch(:verification_url)` / `:user_code` to the browser
+# step. The session id is safe to store for a later poll, but the
+# registry lives in the same process.
+later = AgentHarness.codex_device_login(published.fetch(:id))
+later.wait
+later.materialize("/isolated/codex/auth.json") if later.state == :success
+```
+
+`AgentHarness.codex_device_login(id)` raises
+`AgentHarness::AuthenticationError` with `error_code: :login_session_unknown`
+for an unknown id — a different worker process cannot recover the session.
+See [Isolated Codex subscription device login](docs/codex-device-login.md)
+for the full session lifecycle, the secret-bearing `credentials` /
+`materialize` contract, status fields and terminal error codes, and the
+opt-in live browser/provider smoke test.
 
 ### Auth Error Detection
 

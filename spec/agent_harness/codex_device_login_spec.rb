@@ -96,6 +96,18 @@ RSpec.describe AgentHarness::Authentication::CodexDeviceLogin do
     expect(AgentHarness.codex_device_login(session.id)).to equal(session)
   end
 
+  it "raises an actionable error when looking up an unknown session id" do
+    expect { AgentHarness.codex_device_login("unknown-id") }
+      .to raise_error(AgentHarness::AuthenticationError) do |error|
+        expect(error.provider).to eq(:codex)
+        expect(error.error_code).to eq(:login_session_unknown)
+      end
+    expect { AgentHarness.codex_device_login(nil) }
+      .to raise_error(AgentHarness::AuthenticationError) do |error|
+        expect(error.error_code).to eq(:login_session_unknown)
+      end
+  end
+
   it "publishes the device instructions from the ANSI-decorated CLI prompt" do
     session = described_class.start(executor: executor_for(prompt: device_code_prompt))
     session.wait

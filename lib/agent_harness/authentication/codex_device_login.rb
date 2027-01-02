@@ -40,11 +40,11 @@ module AgentHarness
       end
 
       def self.find(id)
-        return unless id.is_a?(String) && !id.empty?
+        raise unknown_session_error unless id.is_a?(String) && !id.empty?
 
         registry_mutex.synchronize do
           cleanup_registry
-          registry[id]&.first
+          registry.fetch(id) { raise unknown_session_error }.first
         end
       end
 
@@ -333,6 +333,11 @@ module AgentHarness
 
         def registry
           @registry ||= {}
+        end
+
+        def unknown_session_error
+          AuthenticationError.new("Codex device login session is unknown", provider: :codex,
+            error_code: :login_session_unknown)
         end
 
         def registry_mutex

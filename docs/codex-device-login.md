@@ -9,13 +9,39 @@ The call is intentionally asynchronous:
 
 ```ruby
 login = AgentHarness.start_codex_device_login(timeout: 900)
-initial = login.status
-# Store login.id; a later HTTP request can recover the session by ID.
-login = AgentHarness.codex_device_login(initial.fetch(:id))
+
+# Poll `status` until the provider's device instructions are published
+# (they arrive after the CLI prints its device prompt, which follows the
+# version probe and first streamed chunk). Until then, status only
+# exposes :id and :state.
+loop do
+  current = login.status
+  break if current[:verification_url] && current[:user_code]
+  raise current.inspect unless current.fetch(:state) == :pending
+  sleep 0.1
+end
+published = login.status
+# Hand `published.fetch(:verification_url)` / `:user_code` to the browser
+# step here. Store `published.fetch(:id)`; a later HTTP request in the
+# **same process** can recover the session by ID.
+login = AgentHarness.codex_device_login(published.fetch(:id))
 login.wait
 result = login.credentials # the only secret-bearing operation
 login.materialize("/isolated/codex/auth.json")
 ```
+
+> **Single-process only.** The session registry is held in a class-level
+> variable inside the process that called `start_codex_device_login`. A
+> different worker process (Puma cluster worker, Sidekiq process, separate
+> host) cannot recover the session. `AgentHarness.codex_device_login(id)`
+> raises `AgentHarness::AuthenticationError` with
+> `error_code: :login_session_unknown` for an unknown id — including ids
+> older than the in-memory TTL — so callers receive an explicit,
+> actionable failure rather than a `NoMethodError` on `nil`. Deploy so the
+> polling request reaches the same worker that started the login (for
+> example, by pinning the session to the worker in your routing layer),
+> or keep the initiating request open long enough to drive the login to a
+> terminal state.
 
 While the user completes the browser step, `status` contains `:pending`,
 `:verification_url`, and `:user_code`. Terminal states are `:success`,
@@ -49,7 +75,18 @@ require "fileutils"
 require "tmpdir"
 
 login = AgentHarness.start_codex_device_login
+
+# Block until the device instructions are published (or the session has
+# already finished). `status` returns only :id and :state until Codex has
+# streamed its device prompt.
+loop do
+  current = login.status
+  break if current[:verification_url] && current[:user_code]
+  break unless current.fetch(:state) == :pending
+  sleep 0.1
+end
 puts login.status.slice(:id, :verification_url, :user_code)
+
 login.wait
 raise login.status.inspect unless login.state == :success
 runtime = Dir.mktmpdir("codex-runtime-")
