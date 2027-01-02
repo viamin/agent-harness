@@ -711,7 +711,7 @@ responses and pins each fact with a contract test:
 | Criterion | Finding | Evidence |
 | --- | --- | --- |
 | Stable tool IDs | `ToolCall#id` is the provider wire id verbatim; no caller-stable identity is generated, so the contract's "provider_id is not a durable application identifier" rule needs a new mapping adapter | provider-id example |
-| Iteration limits | The loop has no bound: `#complete` steps until `#complete?` or `#awaiting_approval?`, and `tool_options` exposes only choice/calls/concurrency; bounding stays caller-owned | unbounded-iteration example |
+| Iteration limits | The loop has no automatic bound: `#complete` steps until `#complete?` or `#awaiting_approval?`. RubyLLM 2.3 adds opt-in `cost` and `timeout` tool options alongside choice/calls/concurrency, but both default to nil, so bounding stays caller-owned | unbounded-iteration example |
 | Restart restoration without Rails | Decisions recorded with `#approve` live in per-chat in-memory state; a plain Ruby chat rebuilt from the same messages is awaiting approval again. Durable decisions require `acts_as_chat` (Active Record), which plain Ruby consumers must not require | reconstruction example |
 | Crash recovery | Same as above: checkpoint restoration is Rails-only, so a plain Ruby consumer re-implements decision and transcript persistence | reconstruction example |
 | Runner-isolated tool execution | `Tool#execute` runs in the calling process; the loop has no dispatch boundary. Paid executes tools in runner processes under caller-owned authorization and atomic claims, so delegation needs new dispatch adapters rather than removing code | in-process execution throughout |

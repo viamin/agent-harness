@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"pi-session-truncated","timestamp":"2026-12-27T00:00:00.000Z","cwd":"/workspace"}
+{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":1798329605000}}
+{"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Partial answer"}],"usage":{"input":70,"output":3,"cacheRead":4,"cacheWrite":0,"totalTokens":77},"timestamp":1798329605000},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Partial answer"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Partial answer

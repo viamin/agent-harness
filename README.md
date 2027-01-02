@@ -169,6 +169,17 @@ or subscription-authenticated sessions. `provider_runtime.base_url` (or
 `OPENAI_BASE_URL`) is copied into the HTTPS provider when present. Callers that
 need Codex's default WebSocket behavior should omit `mode: :text`.
 
+### Subscription-authenticated Claude text
+
+Use `mode: :text, text_transport: :cli` for Claude subscription requests. The
+explicit CLI transport disables tools, MCP discovery, custom settings and
+session persistence while preserving native OAuth authentication. It rejects
+custom flags that could weaken request isolation. Model overrides use
+`provider_runtime.model`. This path never falls back to HTTP or API billing.
+The default Claude text transport remains HTTP and requires an API key. Request
+API credentials in `provider_runtime.env` take precedence over ambient keys; an
+explicit unset or empty request key never falls back to ambient credentials.
+
 ### Ruby DSL
 
 ```ruby
@@ -699,6 +710,25 @@ end
 AgentHarness.token_tracker.summary
 ```
 
+#### Pi token usage
+
+Pi runs use the pinned Pi CLI's JSON event stream while retaining plain-text
+output parsing for callers that supply captured text themselves. Each completed
+assistant response contributes its final provider-reported usage once; cumulative
+stream updates and repeated `turn_end` or `agent_end` envelopes are not summed.
+
+Pi reports uncached input, cache reads, cache writes, output, and total tokens.
+`Response#tokens[:input]` is uncached input plus cache reads and cache writes,
+`Response#tokens[:output]` is output, and `Response#tokens[:total]` is Pi's
+reported `totalTokens`. The original cache split is preserved in
+`Response#metadata[:cache_read_tokens]` and `:cache_write_tokens`. If no completed
+assistant response reports usage, `Response#tokens` remains `nil`.
+
+Version availability: the currently published `agent-harness` 0.47.1 predates
+this contract. Paid should adopt the first published release whose changelog
+includes [#644](https://github.com/viamin/agent-harness/issues/644); release
+publication is performed by the repository's release automation after merge.
+
 ## Error Handling
 
 Claude OAuth renewal exposes stable retry/re-login classifications without
@@ -792,7 +822,8 @@ AgentHarness.refresh_auth_supported?(:codex)
 
 AgentHarness.auth_capabilities(:codex)
 # => { auth_type: :api_key, auth_url: false, exchange_code: false,
-#      refresh: false, exchange: true, managed_oauth_recovery: true }
+#      refresh: false, exchange: true, managed_oauth_recovery: true,
+#      device_login: true }
 
 AgentHarness.auth_capabilities(:gemini)
 # => { auth_type: :oauth, auth_url: false, exchange_code: false,
@@ -800,10 +831,15 @@ AgentHarness.auth_capabilities(:gemini)
 ```
 
 Codex's `exchange` capability is the explicit, bounded managed-credential contract,
-not an interactive login or API-key refresh. See
+not an API-key refresh. See
 [Codex Managed Credential Recovery](docs/codex-managed-credential-recovery.md) for
 the required native store, generation, identity, deadline, error categories, and
-authorized live-check procedure.
+authorized live-check procedure. The `device_login` capability exposes the
+asynchronous subscription-login session described in
+[Isolated Codex subscription device login](docs/codex-device-login.md); the
+initiating caller uses `AgentHarness.start_codex_device_login` to obtain a
+session id and `AgentHarness.codex_device_login(id)` to recover it from a later
+request within the same process.
 
 Gemini's `exchange` capability renews one explicitly selected native Gemini CLI
 OAuth credential using an explicit Google OAuth client identity. See
@@ -811,6 +847,40 @@ OAuth credential using an explicit Google OAuth client identity. See
 deadline, serialization, and error contracts.
 
 Provider aliases are resolved the same way as other auth APIs, so `:anthropic` reports the same capabilities as `:claude`. Unknown providers raise `AgentHarness::ProviderNotFoundError`, matching `auth_url` and `refresh_auth` provider lookup behavior.
+
+### Isolated Codex subscription device login
+
+For Codex, where `auth_capabilities(:codex)[:device_login]` is `true`, the
+initiating caller can start an asynchronous subscription-login session that
+runs the supported native Codex CLI (`codex login --device-auth`) in a
+private temporary `CODEX_HOME`/`HOME`:
+
+```ruby
+login = AgentHarness.start_codex_device_login(timeout: 900)
+# Poll `status` until the provider's device instructions are published
+# (they arrive after the CLI prints its device prompt).
+loop do
+  current = login.status
+  break if current[:verification_url] && current[:user_code]
+  raise current.inspect unless current.fetch(:state) == :pending
+  sleep 0.1
+end
+published = login.status
+# Hand `published.fetch(:verification_url)` / `:user_code` to the browser
+# step. The session id is safe to store for a later poll, but the
+# registry lives in the same process.
+later = AgentHarness.codex_device_login(published.fetch(:id))
+later.wait
+later.materialize("/isolated/codex/auth.json") if later.state == :success
+```
+
+`AgentHarness.codex_device_login(id)` raises
+`AgentHarness::AuthenticationError` with `error_code: :login_session_unknown`
+for an unknown id — a different worker process cannot recover the session.
+See [Isolated Codex subscription device login](docs/codex-device-login.md)
+for the full session lifecycle, the secret-bearing `credentials` /
+`materialize` contract, status fields and terminal error codes, and the
+opt-in live browser/provider smoke test.
 
 ### Auth Error Detection
 
@@ -857,6 +927,52 @@ Any existing expiry metadata in the credentials file is cleared on refresh so th
 This raises `AgentHarness::UnsupportedAuthFlowError` for `:api_key` providers or providers whose credential refresh flow is not implemented. Credential file paths respect the `CLAUDE_CONFIG_DIR` environment variable.
 
 If you currently rescue `NotImplementedError` for unsupported auth URL generation or credential refresh, update that code to rescue `AgentHarness::UnsupportedAuthFlowError` or the broader `AgentHarness::Error` instead.
+
+### Oh My Pi Credential-Failure Classification
+
+Available since **v0.48.0**.
+
+The Oh My Pi (`:omp`) provider exposes an exit-aware classification contract,
+`#classify_credential_failure`, so downstream consumers can decide whether a
+run proves a *provider* credential failure without pattern-matching combined
+output. This separates genuine authentication failures from assistant text,
+tool results, and repository content.
+
+Do **not** apply `error_classification_patterns` (or the broad
+`COMMON_ERROR_PATTERNS[:auth_expired]`, which matches a bare `authentication`
+anywhere) to combined stdout+stderr: a successful run whose work summary
+mentions "host authentication snapshots", quotes a `401` body, or shows an
+example of expired credentials would be misclassified as an auth failure. Use
+the contract below instead:
+
+```ruby
+omp = AgentHarness.provider(:omp)
+
+verdict = omp.classify_credential_failure(
+  stdout: result.stdout,   # assistant task output
+  stderr: result.stderr,   # diagnostic stream
+  exit_code: result.exit_code
+)
+
+if verdict.credential_failure?
+  # verdict.category => :auth_expired
+  # verdict.reason   => :expired_session | :login_required | :invalid_key
+  # verdict.source   => :stderr_diagnostic
+  # verdict.diagnostic => sanitized stderr snippet (secrets redacted)
+  trigger_reauth(verdict)
+end
+```
+
+The contract keys off the evidence each stream actually carries:
+
+| Evidence | Rule |
+| -------- | ---- |
+| **Successful exit** (`exit_code` in `execution_semantics[:legitimate_exit_codes]`, i.e. `[0]`) | stdout is task output — prose, tool results, repository content. A credential failure is **never** inferred from it, regardless of its wording. Returns `source: :successful_exit`. |
+| **Explicit provider error** (non-legitimate exit code) | Oh My Pi's signal that the request was rejected. Only then is the diagnostic stream consulted. |
+| **stderr diagnostics** (`stderr_is_diagnostic`) | On a failed run the provider's credential-error vocabulary appears on stderr. Classification reads **only** stderr; stdout on a failed run may still hold partial assistant/tool/repo text. The returned `diagnostic` is sanitized of any secret material the backend echoed back. |
+
+Genuine expired-session, login-required, and invalid-key diagnostics are
+preserved with their `reason` and a sanitized `diagnostic` provenance string.
 
 ## Provider Health Checks
 

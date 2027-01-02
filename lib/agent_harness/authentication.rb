@@ -10,6 +10,7 @@ require "uri"
 
 require_relative "authentication/codex_credential_recovery"
 require_relative "authentication/gemini_credential_refresh"
+require_relative "authentication/codex_device_login"
 
 module AgentHarness
   # Authentication management for CLI agent providers
@@ -61,7 +62,10 @@ module AgentHarness
           refresh: flow_supported,
           exchange: flow_supported || codex_recovery || gemini_refresh
         }
-        capabilities[:managed_oauth_recovery] = true if codex_recovery
+        if codex_recovery
+          capabilities[:managed_oauth_recovery] = true
+          capabilities[:device_login] = true
+        end
         capabilities
       end
 
@@ -238,6 +242,37 @@ module AgentHarness
         return GeminiCredentialRefresh.metadata(credential_path: credential_path) if canonical_name == :gemini
 
         raise UnsupportedAuthFlowError, "Credential metadata is not implemented for provider #{provider_name}"
+      end
+
+      # Start an isolated native Codex device login.
+      #
+      # The returned session can be polled after the initiating request
+      # has ended, as long as the polling request is handled by the same
+      # process. See {AgentHarness.start_codex_device_login} for the
+      # supported options and the session lifecycle methods.
+      #
+      # @param options [Hash] see {AgentHarness.start_codex_device_login}
+      # @return [AgentHarness::Authentication::CodexDeviceLogin]
+      # @raise [AuthenticationError] when the in-memory session registry
+      #   is full (+error_code: :session_limit_reached+)
+      # @raise [ArgumentError] when +:timeout+ is invalid
+      def start_codex_device_login(**options)
+        CodexDeviceLogin.start(**options)
+      end
+
+      # Find a previously started device-login session by its token-free ID.
+      #
+      # The registry is in-process only, so this only recovers a session
+      # started in the same Ruby process.
+      #
+      # @param id [String] the session id returned by
+      #   {start_codex_device_login}
+      # @return [AgentHarness::Authentication::CodexDeviceLogin]
+      # @raise [AuthenticationError] with
+      #   +error_code: :login_session_unknown+ when +id+ is unknown
+      #   (including ids older than the in-memory TTL)
+      def codex_device_login(id)
+        CodexDeviceLogin.find(id)
       end
 
       private

@@ -325,15 +325,15 @@ RSpec.describe AgentHarness do
       expect(contract).to include(
         source: :npm,
         package_name: "@oh-my-pi/pi-coding-agent",
-        version: "19.4.11",
+        version: "19.8.14",
         binary_name: "omp"
       )
 
       bun = contract.fetch(:runtime_requirements).find { |req| req[:name] == :bun }
       expect(bun).to include(
         binary_name: "bun",
-        pinned_version: "1.4.5",
-        version_requirement: ">= 1.4.5",
+        pinned_version: "1.5.0",
+        version_requirement: ">= 1.5.0",
         install_script_url: "https://bun.sh/install"
       )
     end
@@ -388,15 +388,15 @@ RSpec.describe AgentHarness do
       installation = metadata.dig(:runtime, :installation)
       expect(installation).to include(
         package_name: "@oh-my-pi/pi-coding-agent",
-        default_version: "19.4.11",
-        resolved_version: "19.4.11",
+        default_version: "19.8.14",
+        resolved_version: "19.8.14",
         binary_name: "omp"
       )
 
       bun = installation.fetch(:runtime_requirements).find { |req| req[:name] == :bun }
       expect(bun).to include(
-        pinned_version: "1.4.5",
-        version_requirement: ">= 1.4.5"
+        pinned_version: "1.5.0",
+        version_requirement: ">= 1.5.0"
       )
     end
   end
